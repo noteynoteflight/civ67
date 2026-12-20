@@ -1,10 +1,10 @@
 {
   "name": "veka",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=22"
   },
   "workspaces": [
     "apps/client",
@@ -16,6 +16,17 @@
   ],
   "scripts": {
     "check:structure": "node scripts/check-structure.mjs",
-    "test": "node --test tests/scaffold.test.mjs"
+    "build": "npm run build -w @veka/content && npm run build -w @veka/protocol && npm run build -w @veka/rules && npm run build -w @veka/bots && npm run build -w @veka/server && npm run build -w @veka/client",
+    "typecheck": "npm run build -w @veka/content && npm run build -w @veka/protocol && npm run build -w @veka/rules && npm run build -w @veka/bots && npm run typecheck -w @veka/server && npm run typecheck -w @veka/client",
+    "dev": "concurrently -n server,client -c blue,green \"npm run dev -w @veka/server\" \"npm run dev -w @veka/client\"",
+    "start": "npm run start -w @veka/server",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "test:integration": "node --test tests/integration/*.test.mjs",
+    "test:e2e": "node --test tests/e2e/*.test.mjs",
+    "test": "npm run check:structure && node --test tests/scaffold.test.mjs && npm run test:unit && npm run test:integration"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2"
   }
 }

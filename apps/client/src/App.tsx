@@ -1,0 +1,1078 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CITY_PROFILES,
+  IMPROVEMENTS,
+  NATIONS,
+  NATION_BY_ID,
+  RESOURCES,
+  TECH_BY_ID,
+  TERRAINS,
+  UNIT_TYPES,
+  type CityProfileId,
+  type NationId,
+  type ResourceId,
+  type TechId,
+  type TerrainId,
+} from '@veka/content';
+import type { Command, Coord, PlayerView, RoomLobbyInfo, ServerWsMessage } from '@veka/protocol';
+import { sfx } from './audio/sfx';
+import { HexMapCanvas, type CameraState, type MapLayers } from './map/HexMapCanvas';
+import { Minimap } from './map/Minimap';
+import { axialToPixel, hexDist, previewCombatForecast, tileKey } from './map/hexMath';
+import { VekaWsClient } from './network/wsClient';
+import { GameModals, type ModalId } from './ui/GameModals';
+
+const STORAGE_TOKEN = 'veka_session_token';
+const STORAGE_ROOM = 'veka_room_id';
+const STORAGE_INVITE = 'veka_invite_code';
+
+export function App() {
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem(STORAGE_TOKEN));
+  const [roomId, setRoomId] = useState<string | null>(() => localStorage.getItem(STORAGE_ROOM));
+  const [inviteCode, setInviteCode] = useState<string | null>(() => localStorage.getItem(STORAGE_INVITE));
+  const [mySeatId, setMySeatId] = useState<string | null>(null);
+  const [lobby, setLobby] = useState<RoomLobbyInfo | null>(null);
+  const [view, setView] = useState<PlayerView | null>(null);
+  const [connected, setConnected] = useState(false);
+
+  // Entry form state
+  const [playerName, setPlayerName] = useState('Игрок');
+  const [pickedNation, setPickedNation] = useState<NationId>('rome');
+  const [botCount, setBotCount] = useState(3);
+  const [joinRoomId, setJoinRoomId] = useState(() => new URLSearchParams(window.location.search).get('room') ?? '');
+  const [joinInvite, setJoinInvite] = useState(() => new URLSearchParams(window.location.search).get('invite') ?? '');
+  const [busy, setBusy] = useState(false);
+  const [entryError, setEntryError] = useState<string | null>(null);
+
+  // HUD & selection state
+  const [selectedTile, setSelectedTile] = useState<Coord | null>(null);
+  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
+  const [selectedCityId, setSelectedCityId] = useState<string | null>(null);
+  const [hoveredTile, setHoveredTile] = useState<Coord | null>(null);
+  const [modal, setModal] = useState<ModalId>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [hudScale, setHudScale] = useState(1);
+  const [layers, setLayers] = useState<MapLayers>({ borders: true, resources: true, yields: false, threats: true });
+  const [camera, setCamera] = useState<CameraState>({ x: 0, y: 0, zoom: 1 });
+  const [viewportSize, setViewportSize] = useState({ w: window.innerWidth, h: window.innerHeight });
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  const wsRef = useRef<VekaWsClient | null>(null);
+  const cmdCounterRef = useRef(1);
+  const centeredOnceRef = useRef(false);
+  const lastTurnRef = useRef<number>(0);
+
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    window.setTimeout(() => setToast((cur) => (cur === text ? null : cur)), 2600);
+  }, []);
+
+  useEffect(() => {
+    sfx.enabled = soundEnabled;
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Connect WebSocket when token exists
+  useEffect(() => {
+    if (!token) {
+      wsRef.current?.close();
+      wsRef.current = null;
+      return;
+    }
+
+    const client = new VekaWsClient(
+      token,
+      (msg: ServerWsMessage) => {
+        if (msg.kind === 'LOBBY') {
+          setLobby(msg.lobby);
+          setMySeatId(msg.mySeatId);
+        } else if (msg.kind === 'SNAPSHOT' || msg.kind === 'PATCH') {
+          setView(msg.view);
+          setMySeatId(msg.view.mySeatId);
+          setLobby(null);
+          if (!centeredOnceRef.current) {
+            const cap = msg.view.cities.find((c) => c.isCapital) ?? msg.view.cities[0];
+            if (cap) {
+              const p = axialToPixel(cap.q, cap.r);
+              setCamera({ x: p.x, y: p.y, zoom: 1.05 });
+              centeredOnceRef.current = true;
+            }
+          }
+          if (lastTurnRef.current > 0 && msg.view.turn > lastTurnRef.current) {
+            sfx.turn();
+          }
+          if (msg.view.phase === 'ended' && lastTurnRef.current > 0 && msg.view.result) {
+            sfx.victory();
+          }
+          lastTurnRef.current = msg.view.turn;
+        } else if (msg.kind === 'RECEIPT') {
+          if (!msg.receipt.ok) {
+            sfx.error();
+            showToast(msg.receipt.message ?? msg.receipt.error ?? 'Команда отклонена');
+          }
+        } else if (msg.kind === 'ERROR') {
+          if (msg.code === 'UNAUTHORIZED') {
+            localStorage.removeItem(STORAGE_TOKEN);
+            setToken(null);
+            setView(null);
+            setLobby(null);
+          } else {
+            sfx.error();
+            showToast(msg.message);
+          }
+        } else if (msg.kind === 'REPLACED') {
+          showToast(msg.message);
+        }
+      },
+      (isConn) => setConnected(isConn),
+    );
+    wsRef.current = client;
+    return () => {
+      client.close();
+      wsRef.current = null;
+    };
+  }, [token, showToast]);
+
+  const sendCommand = useCallback(
+    (partial: Omit<Command, 'id' | 'turn'>) => {
+      if (!view || !wsRef.current) return;
+      const cmd = {
+        ...partial,
+        id: `c-${Date.now()}-${cmdCounterRef.current++}`,
+        turn: view.turn,
+      } as Command;
+      wsRef.current.send({ kind: 'COMMAND', command: cmd });
+    },
+    [view],
+  );
+
+  const createRoom = async (quickStart: boolean) => {
+    setBusy(true);
+    setEntryError(null);
+    try {
+      const res = await fetch('/api/rooms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName: playerName || 'Игрок',
+          nation: pickedNation,
+          botCount,
+          quickStart,
+        }),
+      });
+      const rawText = await res.text();
+      let data: Record<string, any> = {};
+      try { data = JSON.parse(rawText); } catch { /* non-json error */ }
+      if (!res.ok) throw new Error(data.error ?? `Ошибка сервера (${res.status})`);
+      localStorage.setItem(STORAGE_TOKEN, data.resumeToken);
+      localStorage.setItem(STORAGE_ROOM, data.roomId);
+      localStorage.setItem(STORAGE_INVITE, data.inviteCode);
+      centeredOnceRef.current = false;
+      setRoomId(data.roomId);
+      setInviteCode(data.inviteCode);
+      setLobby(data.lobby);
+      setMySeatId(data.seatId);
+      setToken(data.resumeToken);
+      sfx.click();
+    } catch (err) {
+      setEntryError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const joinExisting = async () => {
+    if (!joinRoomId.trim()) {
+      setEntryError('Введите код комнаты');
+      return;
+    }
+    setBusy(true);
+    setEntryError(null);
+    try {
+      const res = await fetch(`/api/rooms/${encodeURIComponent(joinRoomId.trim())}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName: playerName || 'Игрок',
+          nation: pickedNation,
+          inviteCode: joinInvite.trim() || undefined,
+        }),
+      });
+      const rawText = await res.text();
+      let data: Record<string, any> = {};
+      try { data = JSON.parse(rawText); } catch { /* non-json error */ }
+      if (!res.ok) throw new Error(data.error ?? `Не удалось войти (${res.status})`);
+      localStorage.setItem(STORAGE_TOKEN, data.resumeToken);
+      localStorage.setItem(STORAGE_ROOM, data.roomId);
+      centeredOnceRef.current = false;
+      setRoomId(data.roomId);
+      setLobby(data.lobby);
+      setMySeatId(data.seatId);
+      setToken(data.resumeToken);
+      sfx.click();
+    } catch (err) {
+      setEntryError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const leaveRoom = () => {
+    wsRef.current?.close();
+    localStorage.removeItem(STORAGE_TOKEN);
+    localStorage.removeItem(STORAGE_ROOM);
+    localStorage.removeItem(STORAGE_INVITE);
+    setToken(null);
+    setRoomId(null);
+    setInviteCode(null);
+    setView(null);
+    setLobby(null);
+    setModal(null);
+    centeredOnceRef.current = false;
+  };
+
+  const tileMap = useMemo(() => {
+    const m = new Map<string, PlayerView['tiles'][number]>();
+    if (view) {
+      for (const t of view.tiles) m.set(tileKey(t.q, t.r), t);
+    }
+    return m;
+  }, [view]);
+
+  const selectedUnit = useMemo(
+    () => (view && selectedUnitId ? view.units.find((u) => u.id === selectedUnitId) ?? null : null),
+    [view, selectedUnitId],
+  );
+
+  const selectedCity = useMemo(
+    () => (view && selectedCityId ? view.cities.find((c) => c.id === selectedCityId) ?? null : null),
+    [view, selectedCityId],
+  );
+
+  const selectedTileObj = useMemo(
+    () => (selectedTile ? tileMap.get(tileKey(selectedTile[0], selectedTile[1])) ?? null : null),
+    [selectedTile, tileMap],
+  );
+
+  const forecast = useMemo(() => {
+    if (!view || !selectedUnit || selectedUnit.owner !== view.mySeatId || !hoveredTile) return null;
+    const enemyUnit = view.units.find((u) => u.q === hoveredTile[0] && u.r === hoveredTile[1] && u.owner !== view.mySeatId);
+    if (enemyUnit) {
+      return previewCombatForecast(view, tileMap, selectedUnit, 'unit', enemyUnit.id);
+    }
+    const tile = tileMap.get(tileKey(hoveredTile[0], hoveredTile[1]));
+    if (tile?.city && tile.city.owner !== view.mySeatId) {
+      return previewCombatForecast(view, tileMap, selectedUnit, 'city', tile.city.id);
+    }
+    return null;
+  }, [view, selectedUnit, hoveredTile, tileMap]);
+
+  const jumpToCoord = useCallback((coord: Coord) => {
+    const p = axialToPixel(coord[0], coord[1]);
+    setCamera((c) => ({ ...c, x: p.x, y: p.y }));
+  }, []);
+
+  const cycleFreeUnit = useCallback(() => {
+    if (!view) return;
+    const free = view.units.filter((u) => u.owner === view.mySeatId && !u.skipped && u.moves > 0);
+    if (free.length === 0) {
+      showToast('Все отряды сходили');
+      return;
+    }
+    const curIdx = free.findIndex((u) => u.id === selectedUnitId);
+    const next = free[(curIdx + 1) % free.length]!;
+    setSelectedUnitId(next.id);
+    setSelectedCityId(null);
+    setSelectedTile([next.q, next.r]);
+    jumpToCoord([next.q, next.r]);
+    sfx.click();
+  }, [view, selectedUnitId, jumpToCoord, showToast]);
+
+  // Keyboard shortcuts per docs/client.md & docs/HUD.md
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (!view) return;
+
+      if (e.key === 'Escape') {
+        if (modal) setModal(null);
+        else {
+          setSelectedUnitId(null);
+          setSelectedCityId(null);
+          setSelectedTile(null);
+        }
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        cycleFreeUnit();
+      } else if (e.key === 'Enter' && view.phase === 'active' && !modal) {
+        e.preventDefault();
+        sendCommand({ type: 'READY', value: !view.self.ready } as Omit<Command, 'id' | 'turn'>);
+        sfx.click();
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        if (selectedUnit) jumpToCoord([selectedUnit.q, selectedUnit.r]);
+        else if (selectedCity) jumpToCoord([selectedCity.q, selectedCity.r]);
+        else if (view.cities[0]) jumpToCoord([view.cities[0].q, view.cities[0].r]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [view, modal, selectedUnit, selectedCity, cycleFreeUnit, sendCommand, jumpToCoord]);
+
+  const handleTileClick = (coord: Coord) => {
+    if (!view) return;
+    const t = tileMap.get(tileKey(coord[0], coord[1]));
+    if (!t || t.state === 'hidden') return;
+
+    const unitsHere = view.units.filter((u) => u.q === coord[0] && u.r === coord[1]);
+    const myUnits = unitsHere.filter((u) => u.owner === view.mySeatId);
+    const ownCity = view.cities.find((c) => c.q === coord[0] && c.r === coord[1]);
+
+    sfx.click();
+    setSelectedTile(coord);
+
+    if (myUnits.length > 0) {
+      // Cycle stacked units on repeated click
+      const curIdx = myUnits.findIndex((u) => u.id === selectedUnitId);
+      if (curIdx >= 0 && curIdx + 1 < myUnits.length) {
+        setSelectedUnitId(myUnits[curIdx + 1]!.id);
+        setSelectedCityId(null);
+      } else if (curIdx >= 0 && ownCity) {
+        setSelectedUnitId(null);
+        setSelectedCityId(ownCity.id);
+      } else {
+        setSelectedUnitId(myUnits[0]!.id);
+        setSelectedCityId(null);
+      }
+    } else if (ownCity) {
+      setSelectedCityId(ownCity.id);
+      setSelectedUnitId(null);
+    } else {
+      setSelectedUnitId(null);
+      setSelectedCityId(null);
+    }
+  };
+
+  const handleTileRightClick = (coord: Coord) => {
+    if (!view || !selectedUnit || selectedUnit.owner !== view.mySeatId) return;
+    if (view.self.ready) {
+      showToast('Снимите «Готов», чтобы отдавать приказы');
+      return;
+    }
+
+    const enemyUnit = view.units.find((u) => u.q === coord[0] && u.r === coord[1] && u.owner !== view.mySeatId);
+    const targetTile = tileMap.get(tileKey(coord[0], coord[1]));
+    const enemyCity = targetTile?.city && targetTile.city.owner !== view.mySeatId ? targetTile.city : null;
+
+    if (enemyUnit && !selectedUnit.civilian) {
+      const f = previewCombatForecast(view, tileMap, selectedUnit, 'unit', enemyUnit.id);
+      if (f?.reason === 'Нужна война') {
+        showToast('Сначала объявите войну в окне Дипломатии');
+        return;
+      }
+      sfx.attack();
+      sendCommand({
+        type: 'ATTACK',
+        unit: selectedUnit.id,
+        revision: selectedUnit.revision,
+        targetKind: 'unit',
+        targetId: enemyUnit.id,
+        targetRevision: enemyUnit.revision,
+      } as Omit<Command, 'id' | 'turn'>);
+      return;
+    }
+
+    if (enemyCity && !selectedUnit.civilian && hexDist([selectedUnit.q, selectedUnit.r], coord) <= Math.max(1, selectedUnit.range)) {
+      sfx.attack();
+      sendCommand({
+        type: 'ATTACK',
+        unit: selectedUnit.id,
+        revision: selectedUnit.revision,
+        targetKind: 'city',
+        targetId: enemyCity.id,
+        targetRevision: 0,
+      } as Omit<Command, 'id' | 'turn'>);
+      return;
+    }
+
+    if (hexDist([selectedUnit.q, selectedUnit.r], coord) === 1) {
+      sfx.move();
+      sendCommand({
+        type: 'MOVE',
+        unit: selectedUnit.id,
+        revision: selectedUnit.revision,
+        to: coord,
+      } as Omit<Command, 'id' | 'turn'>);
+      setSelectedTile(coord);
+    }
+  };
+
+  // --- SCREEN 1: Entry Form ---
+  if (!token) {
+    return (
+      <div className="lobby-screen">
+        <div className="lobby-card">
+          <div className="lobby-title">
+            <h1>ВЕКА</h1>
+            <span className="ctx-sub">Одновременная 4X-стратегия · 40 ходов</span>
+          </div>
+
+          <div className="grid-2">
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="ctx-sub">Ваше имя</span>
+              <input className="input" value={playerName} onChange={(e) => setPlayerName(e.target.value)} maxLength={24} />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="ctx-sub">Число ботов ({botCount})</span>
+              <input type="range" min={1} max={7} value={botCount} onChange={(e) => setBotCount(Number(e.target.value))} />
+            </label>
+          </div>
+
+          <div>
+            <div className="ctx-sub" style={{ marginBottom: 6 }}>Держава</div>
+            <div className="nation-grid">
+              {NATIONS.map((n) => (
+                <button
+                  key={n.id}
+                  className={`nation-chip ${pickedNation === n.id ? 'selected' : ''}`}
+                  onClick={() => {
+                    setPickedNation(n.id);
+                    sfx.click();
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: 13 }}>
+                    <span style={{ color: n.color }}>{n.emblem}</span> {n.name}
+                  </div>
+                  <div className="ctx-sub" style={{ fontSize: 11 }}>{n.traitDescription}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn primary" disabled={busy} onClick={() => createRoom(true)}>
+              ▶ Быстрая игра с ботами
+            </button>
+            <button className="btn gold" disabled={busy} onClick={() => createRoom(false)}>
+              Создать комнату для друзей
+            </button>
+          </div>
+
+          <div className="card-item">
+            <div style={{ fontWeight: 700, fontSize: 13 }}>Войти по приглашению</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                className="input"
+                style={{ width: 140 }}
+                placeholder="Код комнаты"
+                value={joinRoomId}
+                onChange={(e) => setJoinRoomId(e.target.value.toUpperCase())}
+              />
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 140 }}
+                placeholder="Приглашение (если есть)"
+                value={joinInvite}
+                onChange={(e) => setJoinInvite(e.target.value.toUpperCase())}
+              />
+              <button className="btn" disabled={busy} onClick={joinExisting}>
+                Войти
+              </button>
+            </div>
+          </div>
+
+          {entryError && <div style={{ color: '#f08a84', fontSize: 13 }}>{entryError}</div>}
+        </div>
+      </div>
+    );
+  }
+
+  // --- SCREEN 2: Lobby ---
+  if (lobby && !view) {
+    const isHost = mySeatId === lobby.hostSeatId;
+    const shareUrl = `${window.location.origin}/?room=${lobby.roomId}${inviteCode ? `&invite=${inviteCode}` : ''}`;
+    return (
+      <div className="lobby-screen">
+        <div className="lobby-card">
+          <div className="lobby-title">
+            <h1>Комната {lobby.roomId}</h1>
+            <span className="ctx-sub">{connected ? '● В сети' : '○ Подключение...'}</span>
+          </div>
+
+          <div className="card-item" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <div className="ctx-sub">Приглашение: <strong>{inviteCode ?? '—'}</strong> · Зерно: <strong>{lobby.seed}</strong></div>
+            <button
+              className="btn btn-xs gold"
+              onClick={() => {
+                void navigator.clipboard?.writeText(shareUrl);
+                showToast('Ссылка скопирована');
+              }}
+            >
+              Скопировать ссылку
+            </button>
+          </div>
+
+          <table className="data-table">
+            <thead><tr><th>Участник</th><th>Держава</th><th>Тип</th><th>Статус</th></tr></thead>
+            <tbody>
+              {lobby.seats.map((s) => (
+                <tr key={s.id}>
+                  <td>{s.displayName} {s.id === lobby.hostSeatId ? '👑' : ''}</td>
+                  <td>{NATION_BY_ID[s.nation as NationId]?.name ?? s.nation}</td>
+                  <td>{s.controller === 'bot' ? 'Бот' : 'Игрок'}</td>
+                  <td>{s.ready ? '✓ Готов' : 'Ожидание'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="nation-grid">
+            {NATIONS.map((n) => {
+              const takenByOther = lobby.seats.some((s) => s.id !== mySeatId && s.controller === 'human' && s.nation === n.id);
+              const mine = lobby.seats.find((s) => s.id === mySeatId)?.nation === n.id;
+              return (
+                <button
+                  key={n.id}
+                  disabled={takenByOther}
+                  className={`nation-chip ${mine ? 'selected' : ''}`}
+                  onClick={() => wsRef.current?.send({ kind: 'LOBBY_SELECT_NATION', nation: n.id })}
+                >
+                  <strong style={{ fontSize: 13 }}>{n.emblem} {n.name}</strong>
+                  <span className="ctx-sub" style={{ fontSize: 11 }}>{n.traitName}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {isHost && (
+            <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+              <label className="ctx-sub">
+                Боты:
+                <select
+                  className="select"
+                  style={{ marginLeft: 6 }}
+                  value={lobby.seats.filter((s) => s.controller === 'bot').length}
+                  onChange={(e) => wsRef.current?.send({ kind: 'LOBBY_CONFIG', botCount: Number(e.target.value) })}
+                >
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="ctx-sub">
+                Ход 1–20 (с):
+                <input
+                  className="input"
+                  style={{ width: 68, marginLeft: 6 }}
+                  type="number"
+                  min={15}
+                  max={300}
+                  value={lobby.firstHalfSec}
+                  onChange={(e) => wsRef.current?.send({ kind: 'LOBBY_CONFIG', firstHalfSec: Number(e.target.value) })}
+                />
+              </label>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+            <button className="btn danger" onClick={leaveRoom}>Выйти</button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                className="btn"
+                onClick={() => {
+                  const cur = lobby.seats.find((s) => s.id === mySeatId)?.ready ?? false;
+                  wsRef.current?.send({ kind: 'LOBBY_SET_READY', ready: !cur });
+                }}
+              >
+                {lobby.seats.find((s) => s.id === mySeatId)?.ready ? 'Снять готовность' : 'Я готов'}
+              </button>
+              {isHost && (
+                <button className="btn primary" onClick={() => wsRef.current?.send({ kind: 'LOBBY_START' })}>
+                  ▶ Начать матч
+                </button>
+              )}
+            </div>
+          </div>
+          {toast && <div className="hud-toast">{toast}</div>}
+        </div>
+      </div>
+    );
+  }
+
+  // Waiting for initial snapshot
+  if (!view) {
+    return (
+      <div className="lobby-screen">
+        <div className="lobby-card" style={{ maxWidth: 360, textAlign: 'center' }}>
+          <h2>Загрузка партии...</h2>
+          <button className="btn danger" onClick={leaveRoom}>Сбросить сессию</button>
+        </div>
+      </div>
+    );
+  }
+
+  // --- SCREEN 3: Active Match + Compact Corner HUD ---
+  const nationDef = NATION_BY_ID[view.self.nation as NationId];
+  const curTech = view.self.currentTech ? TECH_BY_ID[view.self.currentTech as TechId] : null;
+  const curTechProg = view.self.currentTech
+    ? (view.self.techProgress[view.self.currentTech] ?? 0) + view.self.scienceStored
+    : 0;
+  const curTechPct = curTech ? Math.min(100, Math.round((curTechProg / curTech.cost) * 100)) : 0;
+  const curTechTurns =
+    curTech && view.self.sciencePerTurn > 0
+      ? Math.max(1, Math.ceil((curTech.cost - curTechProg) / view.self.sciencePerTurn))
+      : null;
+
+  const readyCount = view.seats.filter((s) => s.alive && s.ready).length;
+  const aliveCount = view.seats.filter((s) => s.alive).length;
+  const liveRemainingMs = view.paused
+    ? view.timeRemainingMs
+    : Math.max(0, view.deadlineMs - (view.serverTimeMs + Math.max(0, nowTick - view.serverTimeMs)));
+  const remSec = Math.ceil(liveRemainingMs / 1000);
+  const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+  const ss = String(remSec % 60).padStart(2, '0');
+
+  const pendingDealsCount = view.deals.filter((d) => d.state === 'pending' && d.toSeat === view.mySeatId).length;
+  const canBuyPolicy = view.self.cultureStored >= view.self.nextPolicyCost;
+
+  const unitUpgradeOpts =
+    selectedUnit && selectedUnit.owner === view.mySeatId
+      ? UNIT_TYPES[selectedUnit.type as keyof typeof UNIT_TYPES]?.upgradesTo.filter((ut) => {
+          const def = UNIT_TYPES[ut];
+          return !def.tech || view.self.techs.includes(def.tech);
+        }) ?? []
+      : [];
+
+  return (
+    <div style={{ ['--hud-scale' as string]: hudScale }}>
+      <HexMapCanvas
+        view={view}
+        selectedTile={selectedTile}
+        selectedUnitId={selectedUnitId}
+        selectedCityId={selectedCityId}
+        hoveredTile={hoveredTile}
+        layers={layers}
+        camera={camera}
+        onCameraChange={setCamera}
+        onViewportSize={(w, h) => setViewportSize({ w, h })}
+        onTileClick={handleTileClick}
+        onTileRightClick={handleTileRightClick}
+        onTileHover={setHoveredTile}
+      />
+
+      {!connected && <div className="disconnect-banner">Связь потеряна — переподключение...</div>}
+      {toast && <div className="hud-toast">{toast}</div>}
+      {view.victoryClaims.length > 0 && view.phase !== 'ended' && (
+        <div className="victory-banner">
+          ⚠ Заявка на победу: {NATION_BY_ID[view.victoryClaims[0]!.nation as NationId]?.name} ({view.victoryClaims[0]!.kind}) — {view.victoryClaims[0]!.cityName}
+        </div>
+      )}
+
+      <div className="hud-layer">
+        {/* TOP-LEFT: Nation, Economy & Research pill */}
+        <div className="hud-top-left">
+          <div className="hud-panel hud-resource-bar">
+            <button className="hud-nation-btn" onClick={() => setModal('empire')} title="Обзор державы">
+              <span style={{ color: nationDef?.color }}>{nationDef?.emblem}</span>
+              <span>{nationDef?.name}</span>
+            </button>
+            <div className="hud-sep" />
+            <button className="hud-stat tabular" onClick={() => setModal('empire')} title="Казна и прирост">
+              💰 {Math.floor(view.self.gold)}
+              <span className={`hud-stat-delta ${view.self.goldPerTurn < 0 ? 'neg' : ''}`}>
+                {view.self.goldPerTurn >= 0 ? `+${view.self.goldPerTurn}` : view.self.goldPerTurn}
+              </span>
+            </button>
+            <div className="hud-sep" />
+            <button className="hud-stat tabular" onClick={() => setModal('tech')} title="Наука">
+              🧪 +{view.self.sciencePerTurn}
+            </button>
+            <div className="hud-sep" />
+            <button className="hud-stat tabular" onClick={() => setModal('policy')} title="Культура">
+              🏛 +{view.self.culturePerTurn}
+            </button>
+            <div className="hud-sep" />
+            <button className="hud-stat tabular" onClick={() => setModal('empire')} title="Счастье">
+              {view.self.happiness >= 0 ? '☺' : '☹'} {view.self.happiness >= 0 ? `+${view.self.happiness}` : view.self.happiness}
+            </button>
+          </div>
+
+          <button className="hud-panel hud-research-pill" onClick={() => setModal('tech')} title="Выбрать технологию">
+            <span>⚙</span>
+            <span style={{ whiteSpace: 'nowrap' }}>
+              {curTech ? `${curTech.name}${curTechTurns ? ` · ${curTechTurns} х.` : ''}` : 'Выбрать науку'}
+            </span>
+            <div className="research-progress">
+              <div style={{ width: `${curTechPct}%` }} />
+            </div>
+          </button>
+        </div>
+
+        {/* TOP-RIGHT: Icon Navigation */}
+        <div className="hud-panel hud-top-right">
+          <button className={`hud-nav-btn ${modal === 'empire' ? 'active' : ''}`} onClick={() => setModal('empire')} title="Города и держава">🏛</button>
+          <button className={`hud-nav-btn ${modal === 'army' ? 'active' : ''}`} onClick={() => setModal('army')} title="Войска">⚔</button>
+          <button className={`hud-nav-btn ${modal === 'victory' ? 'active' : ''}`} onClick={() => setModal('victory')} title="Победы и чудеса">🏆</button>
+          <button className={`hud-nav-btn ${modal === 'chat' ? 'active' : ''}`} onClick={() => setModal('chat')} title="Чат и журнал">💬</button>
+          <button className={`hud-nav-btn ${modal === 'diplomacy' ? 'active' : ''}`} onClick={() => setModal('diplomacy')} title="Дипломатия">
+            🤝
+            {pendingDealsCount > 0 && <span className="hud-badge">{pendingDealsCount}</span>}
+          </button>
+          <button className={`hud-nav-btn ${modal === 'settings' ? 'active' : ''}`} onClick={() => setModal('settings')} title="Настройки">⚙</button>
+        </div>
+
+        {/* RIGHT-EDGE: Compact urgent alerts (up to 3) */}
+        <div className="hud-alerts">
+          {!view.self.course && (
+            <button className="alert-pill" onClick={() => setModal('policy')}>
+              ⚑ Выбрать курс
+            </button>
+          )}
+          {canBuyPolicy && view.self.course && (
+            <button className="alert-pill" onClick={() => setModal('policy')}>
+              🏛 Доступна черта!
+            </button>
+          )}
+          {pendingDealsCount > 0 && (
+            <button className="alert-pill danger" onClick={() => setModal('diplomacy')}>
+              🤝 Сделок: {pendingDealsCount}
+            </button>
+          )}
+        </div>
+
+        {/* BOTTOM-LEFT: Context Panel + Combat Forecast */}
+        <div className="hud-bottom-left">
+          {selectedUnit ? (
+            <div className="hud-panel hud-context-card">
+              <div className="ctx-header">
+                <div className="ctx-portrait" style={{ borderColor: NATION_BY_ID[view.seats.find((s) => s.id === selectedUnit.owner)?.nation as NationId]?.color }}>
+                  {UNIT_TYPES[selectedUnit.type as keyof typeof UNIT_TYPES]?.symbol ?? '⚔'}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="ctx-title">{selectedUnit.displayName}</div>
+                  <div className="hp-bar" style={{ margin: '3px 0' }}>
+                    <div
+                      className={selectedUnit.hp < 35 ? 'low' : selectedUnit.hp < 65 ? 'mid' : ''}
+                      style={{ width: `${selectedUnit.hp}%` }}
+                    />
+                  </div>
+                  <div className="ctx-sub tabular">
+                    {selectedUnit.hp}/100 HP · ⚔ {selectedUnit.ranged > 0 ? `${selectedUnit.melee}/${selectedUnit.ranged}` : selectedUnit.melee} · 👣 {selectedUnit.moves}/{selectedUnit.maxMoves}
+                  </div>
+                </div>
+              </div>
+              {selectedUnit.owner === view.mySeatId && (
+                <div className="ctx-actions">
+                  {selectedUnit.type === 'settler' && (
+                    <button
+                      className="btn btn-xs primary"
+                      onClick={() => {
+                        sfx.found();
+                        sendCommand({ type: 'FOUND', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+                      }}
+                    >
+                      ⚑ Основать
+                    </button>
+                  )}
+                  <button
+                    className="btn btn-xs"
+                    disabled={selectedUnit.moves <= 0}
+                    onClick={() => {
+                      sfx.click();
+                      sendCommand({ type: 'SKIP', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+                    }}
+                  >
+                    ⏭ Пропустить
+                  </button>
+                  {unitUpgradeOpts.map((ut) => (
+                    <button
+                      key={ut}
+                      className="btn btn-xs gold"
+                      onClick={() => {
+                        sfx.coin();
+                        sendCommand({
+                          type: 'UPGRADE',
+                          unit: selectedUnit.id,
+                          revision: selectedUnit.revision,
+                          targetType: ut,
+                        } as Omit<Command, 'id' | 'turn'>);
+                      }}
+                    >
+                      ↑ {UNIT_TYPES[ut].name}
+                    </button>
+                  ))}
+                  <button className="btn btn-xs" onClick={cycleFreeUnit}>
+                    » Отряд ({view.self.freeUnitsCount})
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : selectedCity ? (
+            <div className="hud-panel hud-context-card">
+              <div className="ctx-header">
+                <div className="ctx-portrait">🏛</div>
+                <div style={{ flex: 1 }}>
+                  <div className="ctx-title">{selectedCity.originalCapitalOf ? '★ ' : ''}{selectedCity.name} ({selectedCity.population})</div>
+                  <div className="ctx-sub tabular">
+                    Еда {selectedCity.netFood >= 0 ? '+' : ''}{selectedCity.netFood} · Пр. +{selectedCity.netProduction} · HP {selectedCity.hp}/{selectedCity.maxHp}
+                  </div>
+                  <div className="ctx-sub">
+                    {selectedCity.queue[0]
+                      ? `Строится: ${selectedCity.queue[0].name} (${selectedCity.queue[0].turnsLeft} х.)`
+                      : selectedCity.autoBuilding
+                        ? `Авто: ${selectedCity.autoBuilding.name} (${selectedCity.autoBuilding.turnsLeft} х.)`
+                        : 'Очередь свободна'}
+                  </div>
+                </div>
+              </div>
+              <div className="ctx-actions">
+                <button className="btn btn-xs gold" onClick={() => setModal('city')}>Постройки</button>
+                <select
+                  className="select"
+                  style={{ fontSize: 12, padding: '2px 6px' }}
+                  value={selectedCity.profile}
+                  onChange={(e) =>
+                    sendCommand({ type: 'PROFILE', city: selectedCity.id, profile: e.target.value as CityProfileId } as Omit<Command, 'id' | 'turn'>)
+                  }
+                >
+                  {CITY_PROFILES.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                {selectedCity.canShoot && (
+                  <button
+                    className="btn btn-xs danger"
+                    onClick={() => {
+                      const target = view.units.find((u) => {
+                        if (u.owner === view.mySeatId) return false;
+                        const s = view.seats.find((x) => x.id === u.owner);
+                        return s?.relation === 'war' && hexDist([selectedCity.q, selectedCity.r], [u.q, u.r]) <= 2;
+                      });
+                      if (!target) {
+                        showToast('Нет врага в радиусе 2');
+                        return;
+                      }
+                      sfx.attack();
+                      sendCommand({
+                        type: 'CITY_SHOT',
+                        city: selectedCity.id,
+                        targetUnit: target.id,
+                        targetRevision: target.revision,
+                      } as Omit<Command, 'id' | 'turn'>);
+                    }}
+                  >
+                    Выстрел
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : selectedTileObj && selectedTileObj.terrain ? (
+            <div className="hud-panel hud-context-card">
+              <div>
+                <div className="ctx-title">
+                  {TERRAINS[selectedTileObj.terrain as TerrainId]?.name}
+                  {selectedTileObj.resource ? ` · ${RESOURCES[selectedTileObj.resource as ResourceId]?.name}` : ''}
+                </div>
+                <div className="ctx-sub tabular">
+                  Еда {TERRAINS[selectedTileObj.terrain as TerrainId]?.food} · Пр. {TERRAINS[selectedTileObj.terrain as TerrainId]?.production} · Зол. {TERRAINS[selectedTileObj.terrain as TerrainId]?.gold}
+                  {selectedTileObj.improvement ? ` · ${IMPROVEMENTS[selectedTileObj.improvement as keyof typeof IMPROVEMENTS]?.name}` : ''}
+                  {selectedTileObj.road ? ' · Дорога' : ''}
+                </div>
+              </div>
+              <div className="ctx-actions">
+                {selectedTileObj.ownerSeat === view.mySeatId && (
+                  <>
+                    {!selectedTileObj.improvement && TERRAINS[selectedTileObj.terrain as TerrainId]?.improvement && (
+                      <button
+                        className="btn btn-xs gold"
+                        onClick={() => {
+                          sfx.coin();
+                          sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'improvement' } as Omit<Command, 'id' | 'turn'>);
+                        }}
+                      >
+                        Улучшить ({(view.self.policies.citizenship ?? 0) >= 2 ? 8 : 10} зол.)
+                      </button>
+                    )}
+                    {!selectedTileObj.road && TERRAINS[selectedTileObj.terrain as TerrainId]?.passableLand && (
+                      <button
+                        className="btn btn-xs"
+                        onClick={() => {
+                          sfx.coin();
+                          sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'road' } as Omit<Command, 'id' | 'turn'>);
+                        }}
+                      >
+                        Дорога ({view.self.nation === 'rome' ? 2 : 4} зол.)
+                      </button>
+                    )}
+                  </>
+                )}
+                {!selectedTileObj.ownerSeat && view.cities.some((c) => hexDist([c.q, c.r], [selectedTileObj.q, selectedTileObj.r]) <= 2) && (
+                  <button
+                    className="btn btn-xs gold"
+                    onClick={() => {
+                      const nearCity = view.cities.find((c) => hexDist([c.q, c.r], [selectedTileObj.q, selectedTileObj.r]) <= 2)!;
+                      sfx.coin();
+                      sendCommand({ type: 'BUY_TILE', city: nearCity.id, to: [selectedTileObj.q, selectedTileObj.r] } as Omit<Command, 'id' | 'turn'>);
+                    }}
+                  >
+                    Купить клетку (8 зол.)
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : view.self.freeUnitsCount > 0 ? (
+            <button className="hud-panel free-unit-pill" onClick={cycleFreeUnit}>
+              » Свободных отрядов: <strong className="tabular">{view.self.freeUnitsCount}</strong>
+            </button>
+          ) : null}
+
+          {forecast && (
+            <div className="hud-panel hud-forecast-card">
+              <div className="ctx-sub">{forecast.terrainLabel}{forecast.riverPenalty ? ' · Река' : ''}{forecast.garrisonBonus ? ' · Гарнизон' : ''}</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                <span>{forecast.targetName}</span>
+                <span style={{ color: '#f08a84' }} className="tabular">−{forecast.attackerDamage}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                <span>{forecast.attackerName}</span>
+                <span style={{ color: '#e5b142' }} className="tabular">−{forecast.defenderDamage}</span>
+              </div>
+              {forecast.reason && <div className="ctx-sub" style={{ color: '#f08a84', fontSize: 11 }}>{forecast.reason}</div>}
+            </div>
+          )}
+        </div>
+
+        {/* BOTTOM-RIGHT: Turn, Timer, Ready & Minimap */}
+        <div className="hud-panel hud-bottom-right">
+          <div className="br-top tabular">
+            <strong>Ход {view.turn}/{view.maxTurns}</strong>
+            <span className={`br-timer ${remSec <= 15 ? 'warn' : ''}`}>
+              {view.paused ? 'ПАУЗА' : `◷ ${mm}:${ss}`}
+            </span>
+          </div>
+          <div className="br-mid">
+            <span className="ctx-sub tabular">👥 {readyCount}/{aliveCount}</span>
+            <button
+              className={`br-ready-btn ${view.self.ready ? 'active' : ''}`}
+              disabled={view.phase !== 'active' || !view.self.alive}
+              onClick={() => {
+                sfx.click();
+                sendCommand({ type: 'READY', value: !view.self.ready } as Omit<Command, 'id' | 'turn'>);
+              }}
+            >
+              {view.self.ready ? 'Ожидание' : 'Готов'}
+            </button>
+          </div>
+          <div className="br-map-row">
+            <Minimap
+              view={view}
+              camera={camera}
+              viewportW={viewportSize.w}
+              viewportH={viewportSize.h}
+              onJump={(x, y) => setCamera((c) => ({ ...c, x, y }))}
+            />
+            <div className="br-map-tools">
+              <button className="br-tool-btn" title="Приблизить" onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(2.1, c.zoom * 1.2) }))}>+</button>
+              <button className="br-tool-btn" title="Отдалить" onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.45, c.zoom / 1.2) }))}>−</button>
+              <button className={`br-tool-btn ${layers.resources ? 'active' : ''}`} title="Ресурсы" onClick={() => setLayers((l) => ({ ...l, resources: !l.resources }))}>◆</button>
+              <button className={`br-tool-btn ${layers.yields ? 'active' : ''}`} title="Доходы" onClick={() => setLayers((l) => ({ ...l, yields: !l.yields }))}>≡</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Defeated options */}
+      {!view.self.alive && view.phase !== 'ended' && (
+        <div className="modal-backdrop">
+          <div className="modal-box narrow">
+            <div className="modal-header"><h2>Ваша держава пала</h2></div>
+            <div className="modal-body">
+              <div className="ctx-sub">Вы можете пересесть за свободного бота (один раз) или открыть карту для наблюдения.</div>
+              <div className="ctx-actions">
+                {view.canTakeBot &&
+                  view.seats
+                    .filter((s) => s.alive && s.originallyBot && s.controller === 'bot')
+                    .map((s) => (
+                      <button
+                        key={s.id}
+                        className="btn primary"
+                        onClick={() => sendCommand({ type: 'TAKE_BOT', targetSeat: s.id } as Omit<Command, 'id' | 'turn'>)}
+                      >
+                        Занять: {NATION_BY_ID[s.nation as NationId]?.name}
+                      </button>
+                    ))}
+                <button className="btn gold" onClick={() => sendCommand({ type: 'OBSERVE' } as Omit<Command, 'id' | 'turn'>)}>
+                  Открыть карту
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Match Results Screen */}
+      {view.phase === 'ended' && view.result && (
+        <div className="modal-backdrop">
+          <div className="modal-box">
+            <div className="modal-header">
+              <h2>🏆 Итоги партии ({view.result.reason})</h2>
+              <button className="btn primary btn-xs" onClick={leaveRoom}>Новая игра</button>
+            </div>
+            <div className="modal-body">
+              <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                Победитель: {view.result.winners.map((id) => NATION_BY_ID[view.seats.find((s) => s.id === id)?.nation as NationId]?.name ?? id).join(', ')}
+              </div>
+              <table className="data-table">
+                <thead>
+                  <tr><th>Держава</th><th>Жители</th><th>Города</th><th>Наука</th><th>Черты</th><th>Чудеса</th><th>Столицы</th><th>Итог</th></tr>
+                </thead>
+                <tbody>
+                  {view.result.scores.map((sc) => (
+                    <tr key={sc.seatId}>
+                      <td><strong>{NATION_BY_ID[sc.nation as NationId]?.name}</strong></td>
+                      <td className="tabular">{sc.population}</td>
+                      <td className="tabular">{sc.cities}</td>
+                      <td className="tabular">{sc.techs}</td>
+                      <td className="tabular">{sc.policies}</td>
+                      <td className="tabular">{sc.wonders}</td>
+                      <td className="tabular">{sc.foreignCapitals}</td>
+                      <td className="tabular"><strong>{sc.total}</strong></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <GameModals
+        modal={modal}
+        view={view}
+        selectedCity={selectedCity}
+        soundEnabled={soundEnabled}
+        hudScale={hudScale}
+        onToggleSound={setSoundEnabled}
+        onHudScale={setHudScale}
+        onClose={() => setModal(null)}
+        onSend={sendCommand}
+        onJumpTo={jumpToCoord}
+        onSelectUnit={(id) => {
+          setSelectedUnitId(id);
+          setSelectedCityId(null);
+        }}
+        onSelectCity={(id) => {
+          setSelectedCityId(id);
+          setSelectedUnitId(null);
+        }}
+        onLeaveRoom={leaveRoom}
+      />
+    </div>
+  );
+}
