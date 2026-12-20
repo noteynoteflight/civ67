@@ -582,6 +582,8 @@ input[type='range'] {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  color: var(--text-main);
+  font-family: inherit;
 }
 
 .card-item.active {
