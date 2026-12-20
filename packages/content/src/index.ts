@@ -1,22 +1,55 @@
-export const RULES_VERSION = 1 as const;
-export const MAX_TURNS = 40 as const;
+export const RULES_VERSION = 2 as const;
+export const MAX_TURNS = 120 as const;
 export const DEFAULT_TURN_DURATIONS: readonly number[] = [
-  ...Array<number>(20).fill(60),
-  ...Array<number>(20).fill(120),
+  ...Array<number>(40).fill(45),
+  ...Array<number>(40).fill(60),
+  ...Array<number>(40).fill(90),
 ];
 export const ATTACK_COOLDOWN_MS = 5000 as const;
 export const MIN_CITY_DISTANCE = 4 as const;
 export const CITY_RADIUS = 2 as const;
-export const STARTING_GOLD = 30 as const;
-export const POLICY_COSTS: readonly number[] = [10, 20, 35, 55, 80, 110];
-export const LATER_POLICY_COST = 140 as const;
-export const ROAD_COST = 4 as const;
-export const ROME_ROAD_COST = 2 as const;
-export const IMPROVEMENT_COST = 10 as const;
-export const DISCOUNTED_IMPROVEMENT_COST = 8 as const;
-export const BUY_TILE_COST = 8 as const;
-export const BORDER_CULTURE_STEP = 4 as const;
+export const STARTING_GOLD = 45 as const;
+export const POLICY_COSTS: readonly number[] = [30, 60, 100, 160, 235, 320];
+export const LATER_POLICY_COST = 400 as const;
+export const ROAD_COST = 8 as const;
+export const ROME_ROAD_COST = 4 as const;
+export const IMPROVEMENT_COST = 18 as const;
+export const DISCOUNTED_IMPROVEMENT_COST = 14 as const;
+export const BUY_TILE_COST = 24 as const;
+export const BORDER_CULTURE_STEP = 12 as const;
 export const MAX_QUEUE_LENGTH = 5 as const;
+export const GOLDEN_AGE_BASE_COST = 120 as const;
+export const GOLDEN_AGE_STEP_COST = 80 as const;
+export const GOLDEN_AGE_DURATION = 10 as const;
+export const GOLD_BUY_MULTIPLIER = 3 as const;
+
+export const PROMOTION_XP_THRESHOLDS: readonly number[] = [10, 25, 45, 70, 100];
+
+export type PromotionId = 'assault' | 'entrench' | 'instant_heal';
+
+export const PROMOTIONS: Record<PromotionId, { id: PromotionId; name: string; description: string }> = {
+  assault: { id: 'assault', name: 'Штурм', description: '+15% к силе в атаке (навсегда)' },
+  entrench: { id: 'entrench', name: 'Окопы', description: '+15% к силе в обороне (навсегда)' },
+  instant_heal: { id: 'instant_heal', name: 'Полевое лечение', description: 'Мгновенно восстанавливает +50 HP' },
+};
+
+export function formatGameYear(turn: number, maxTurns: number = MAX_TURNS): string {
+  const t = Math.max(1, Math.min(maxTurns, turn));
+  const p = (t - 1) / Math.max(1, maxTurns - 1);
+  // Classic Civ-like curve: 4000 BCE -> 1600 BCE -> 50 CE -> 1850 CE -> 2050 CE
+  let year: number;
+  if (p <= 0.25) {
+    year = Math.round(-4000 + (p / 0.25) * 2400);
+  } else if (p <= 0.5) {
+    year = Math.round(-1600 + ((p - 0.25) / 0.25) * 1650);
+  } else if (p <= 0.75) {
+    year = Math.round(50 + ((p - 0.5) / 0.25) * 1800);
+  } else {
+    year = Math.round(1850 + ((p - 0.75) / 0.25) * 200);
+  }
+  if (year < 0) return `${Math.abs(year)} до н.э.`;
+  return `${year} н.э.`;
+}
 
 export type TerrainId =
   | 'grassland'
@@ -161,8 +194,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: true,
     defenseBonus: 0,
     improvement: 'farm',
-    color: '#818862',
-    accent: '#919A6E',
+    color: '#7E8F5B',
+    accent: '#8FA268',
   },
   plains: {
     id: 'plains',
@@ -176,8 +209,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: true,
     defenseBonus: 0,
     improvement: 'farm',
-    color: '#9A9666',
-    accent: '#ABA673',
+    color: '#A19963',
+    accent: '#B3AA6F',
   },
   forest: {
     id: 'forest',
@@ -191,8 +224,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: true,
     defenseBonus: 0.25,
     improvement: 'lumbermill',
-    color: '#465E50',
-    accent: '#547160',
+    color: '#47614F',
+    accent: '#567560',
   },
   hills: {
     id: 'hills',
@@ -206,8 +239,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: true,
     defenseBonus: 0.25,
     improvement: 'mine',
-    color: '#867B62',
-    accent: '#9A8D71',
+    color: '#887B5E',
+    accent: '#9C8D6D',
   },
   desert: {
     id: 'desert',
@@ -221,8 +254,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: true,
     defenseBonus: 0,
     improvement: 'mine',
-    color: '#BAA77D',
-    accent: '#CBB88D',
+    color: '#C2AD7E',
+    accent: '#D2BE90',
   },
   coast: {
     id: 'coast',
@@ -236,8 +269,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: false,
     defenseBonus: 0,
     improvement: 'fishery',
-    color: '#4E7788',
-    accent: '#618C9D',
+    color: '#4D7B8F',
+    accent: '#6292A6',
   },
   ocean: {
     id: 'ocean',
@@ -251,8 +284,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: false,
     defenseBonus: 0,
     improvement: null,
-    color: '#345261',
-    accent: '#416271',
+    color: '#2F4D5D',
+    accent: '#3D6072',
   },
   mountain: {
     id: 'mountain',
@@ -266,8 +299,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: false,
     defenseBonus: 0,
     improvement: null,
-    color: '#6B6E70',
-    accent: '#8C9194',
+    color: '#6A6E72',
+    accent: '#8C9196',
   },
 };
 
@@ -341,9 +374,9 @@ export const NATIONS: readonly NationDef[] = [
     secondaryColor: '#F3D27A',
     emblem: '⛨',
     traitName: 'Римские дороги',
-    traitDescription: 'Дорога стоит 2 золота',
+    traitDescription: 'Дорога стоит вдвое дешевле (4 золота)',
     uniqueUnit: { replaces: 'swordsman', name: 'Легион', melee: 21 },
-    capitalNames: ['Рим', 'Остия', 'Равенна', 'Медиолан', 'Аквилиея', 'Капуя'],
+    capitalNames: ['Рим', 'Остия', 'Равенна', 'Медиолан', 'Аквилиея', 'Капуя', 'Верона', 'Неаполь'],
   },
   {
     id: 'egypt',
@@ -354,7 +387,7 @@ export const NATIONS: readonly NationDef[] = [
     traitName: 'Зодчие Нила',
     traitDescription: '+20% производства чудес',
     uniqueBuilding: { replaces: 'monument', name: 'Храм', bonusHappiness: 1 },
-    capitalNames: ['Фивы', 'Мемфис', 'Гелиополь', 'Александрия', 'Луксор', 'Абидос'],
+    capitalNames: ['Фивы', 'Мемфис', 'Гелиополь', 'Александрия', 'Луксор', 'Абидос', 'Гиза', 'Карнак'],
   },
   {
     id: 'greece',
@@ -365,7 +398,7 @@ export const NATIONS: readonly NationDef[] = [
     traitName: 'Полисы торговли',
     traitDescription: '+1 культуры в столице за активный маршрут (до 3)',
     uniqueUnit: { replaces: 'warrior', name: 'Гоплит', melee: 14 },
-    capitalNames: ['Афины', 'Спарта', 'Коринф', 'Дельфы', 'Милет', 'Фивы'],
+    capitalNames: ['Афины', 'Спарта', 'Коринф', 'Дельфы', 'Милет', 'Аргос', 'Родос', 'Олимпия'],
   },
   {
     id: 'persia',
@@ -374,9 +407,9 @@ export const NATIONS: readonly NationDef[] = [
     secondaryColor: '#F0C76E',
     emblem: '☀',
     traitName: 'Царский двор',
-    traitDescription: '+2 стартового счастья',
+    traitDescription: '+2 счастья и длительнее Золотой век',
     uniqueBuilding: { replaces: 'market', name: 'Сатрапия', bonusGold: 2 },
-    capitalNames: ['Персеполь', 'Сузы', 'Экбатана', 'Пасаргады', 'Сарды', 'Бактра'],
+    capitalNames: ['Персеполь', 'Сузы', 'Экбатана', 'Пасаргады', 'Сарды', 'Бактра', 'Тарс', 'Ниневия'],
   },
   {
     id: 'china',
@@ -387,7 +420,7 @@ export const NATIONS: readonly NationDef[] = [
     traitName: 'Императорская академия',
     traitDescription: '+10% науки столицы',
     uniqueUnit: { replaces: 'archer', name: 'Арбалетчик', ranged: 16 },
-    capitalNames: ['Чанъань', 'Лоян', 'Нанкин', 'Ханчжоу', 'Чэнду', 'Кайфэн'],
+    capitalNames: ['Чанъань', 'Лоян', 'Нанкин', 'Ханчжоу', 'Чэнду', 'Кайфэн', 'Пекин', 'Сучжоу'],
   },
   {
     id: 'japan',
@@ -398,7 +431,7 @@ export const NATIONS: readonly NationDef[] = [
     traitName: 'Дары берега',
     traitDescription: '+1 производства с работающего побережья',
     uniqueUnit: { replaces: 'swordsman', name: 'Самурай', attackBonus: 4 },
-    capitalNames: ['Киото', 'Эдо', 'Осака', 'Нара', 'Камакура', 'Нагасаки'],
+    capitalNames: ['Киото', 'Эдо', 'Осака', 'Нара', 'Камакура', 'Нагасаки', 'Саппоро', 'Фукуока'],
   },
   {
     id: 'mali',
@@ -409,7 +442,7 @@ export const NATIONS: readonly NationDef[] = [
     traitName: 'Золотые караваны',
     traitDescription: '+1 золота с работающих шахт',
     uniqueBuilding: { replaces: 'market', name: 'Караванный двор', bonusCulture: 2 },
-    capitalNames: ['Тимбукту', 'Гао', 'Дженне', 'Ниани', 'Кубия', 'Такедда'],
+    capitalNames: ['Тимбукту', 'Гао', 'Дженне', 'Ниани', 'Кубия', 'Такедда', 'Валата', 'Аудагаст'],
   },
   {
     id: 'england',
@@ -420,7 +453,7 @@ export const NATIONS: readonly NationDef[] = [
     traitName: 'Владычица морей',
     traitDescription: '+1 движения кораблям',
     uniqueBuilding: { replaces: 'port', name: 'Верфь', bonusProduction: 3 },
-    capitalNames: ['Лондон', 'Йорк', 'Бристоль', 'Оксфорд', 'Плимут', 'Кентербери'],
+    capitalNames: ['Лондон', 'Йорк', 'Бристоль', 'Оксфорд', 'Плимут', 'Кентербери', 'Дувр', 'Ливерпуль'],
   },
 ];
 
@@ -436,11 +469,11 @@ export interface EraDef {
 }
 
 export const ERAS: readonly EraDef[] = [
-  { id: 0, name: 'Древность', techCost: 12, cityStrength: 14 },
-  { id: 1, name: 'Античность', techCost: 35, cityStrength: 18 },
-  { id: 2, name: 'Средневековье', techCost: 85, cityStrength: 22 },
-  { id: 3, name: 'Индустриальная', techCost: 170, cityStrength: 26 },
-  { id: 4, name: 'Современность', techCost: 300, cityStrength: 30 },
+  { id: 0, name: 'Древность', techCost: 36, cityStrength: 14 },
+  { id: 1, name: 'Античность', techCost: 105, cityStrength: 19 },
+  { id: 2, name: 'Средневековье', techCost: 250, cityStrength: 24 },
+  { id: 3, name: 'Индустриальная', techCost: 500, cityStrength: 30 },
+  { id: 4, name: 'Современность', techCost: 900, cityStrength: 36 },
 ];
 
 export interface TechDef {
@@ -452,21 +485,21 @@ export interface TechDef {
 }
 
 export const TECHS: readonly TechDef[] = [
-  { id: 'craft', name: 'Ремесло', era: 0, cost: 12, unlocksLabel: 'Мастерская, Мечник' },
-  { id: 'writing', name: 'Письмо', era: 0, cost: 12, unlocksLabel: 'Библиотека' },
-  { id: 'masonry', name: 'Кладка', era: 0, cost: 12, unlocksLabel: 'Стены, Лучник' },
-  { id: 'trade', name: 'Торговля', era: 1, cost: 35, unlocksLabel: 'Рынок, Маршруты' },
-  { id: 'citizenship_tech', name: 'Гражданство', era: 1, cost: 35, unlocksLabel: 'Арена' },
-  { id: 'navigation', name: 'Навигация', era: 1, cost: 35, unlocksLabel: 'Порт, Корабль, Переправа' },
-  { id: 'education', name: 'Образование', era: 2, cost: 85, unlocksLabel: 'Университет' },
-  { id: 'printing', name: 'Печать', era: 2, cost: 85, unlocksLabel: 'Музей' },
-  { id: 'mechanics', name: 'Механика', era: 2, cost: 85, unlocksLabel: 'Конница, Катапульта' },
-  { id: 'steam', name: 'Пар', era: 3, cost: 170, unlocksLabel: 'Фабрика' },
-  { id: 'engine', name: 'Двигатель', era: 3, cost: 170, unlocksLabel: 'Нефть, Танк' },
-  { id: 'ballistics', name: 'Баллистика', era: 3, cost: 170, unlocksLabel: 'Пехота, Артиллерия' },
-  { id: 'rocketry', name: 'Ракетостроение', era: 4, cost: 300, unlocksLabel: 'Космодром' },
-  { id: 'computing', name: 'Вычисления', era: 4, cost: 300, unlocksLabel: 'Модули корабля' },
-  { id: 'comms', name: 'Связь', era: 4, cost: 300, unlocksLabel: 'Всемирная выставка' },
+  { id: 'craft', name: 'Ремесло', era: 0, cost: 36, unlocksLabel: 'Мастерская, Мечник' },
+  { id: 'writing', name: 'Письмо', era: 0, cost: 36, unlocksLabel: 'Библиотека' },
+  { id: 'masonry', name: 'Кладка', era: 0, cost: 36, unlocksLabel: 'Стены, Лучник' },
+  { id: 'trade', name: 'Торговля', era: 1, cost: 105, unlocksLabel: 'Рынок, Маршруты' },
+  { id: 'citizenship_tech', name: 'Гражданство', era: 1, cost: 105, unlocksLabel: 'Арена' },
+  { id: 'navigation', name: 'Навигация', era: 1, cost: 105, unlocksLabel: 'Порт, Корабль, Переправа' },
+  { id: 'education', name: 'Образование', era: 2, cost: 250, unlocksLabel: 'Университет' },
+  { id: 'printing', name: 'Печать', era: 2, cost: 250, unlocksLabel: 'Музей' },
+  { id: 'mechanics', name: 'Механика', era: 2, cost: 250, unlocksLabel: 'Конница, Катапульта' },
+  { id: 'steam', name: 'Пар', era: 3, cost: 500, unlocksLabel: 'Фабрика' },
+  { id: 'engine', name: 'Двигатель', era: 3, cost: 500, unlocksLabel: 'Нефть, Танк' },
+  { id: 'ballistics', name: 'Баллистика', era: 3, cost: 500, unlocksLabel: 'Пехота, Артиллерия' },
+  { id: 'rocketry', name: 'Ракетостроение', era: 4, cost: 900, unlocksLabel: 'Космодром' },
+  { id: 'computing', name: 'Вычисления', era: 4, cost: 900, unlocksLabel: 'Модули корабля' },
+  { id: 'comms', name: 'Связь', era: 4, cost: 900, unlocksLabel: 'Всемирная выставка' },
 ];
 
 export const TECH_BY_ID: Record<TechId, TechDef> = Object.fromEntries(
@@ -492,17 +525,17 @@ export interface BuildingDef {
 }
 
 export const BUILDINGS: readonly BuildingDef[] = [
-  { id: 'granary', name: 'Амбар', cost: 10, tech: null, requiresBuilding: null, coastalOnly: false, effectLabel: '+2 еды', food: 2 },
-  { id: 'monument', name: 'Памятник', cost: 10, tech: null, requiresBuilding: null, coastalOnly: false, effectLabel: '+2 культуры', culture: 2 },
-  { id: 'workshop', name: 'Мастерская', cost: 14, tech: 'craft', requiresBuilding: null, coastalOnly: false, effectLabel: '+3 пр.', production: 3 },
-  { id: 'library', name: 'Библиотека', cost: 14, tech: 'writing', requiresBuilding: null, coastalOnly: false, effectLabel: '+3 науки', science: 3 },
-  { id: 'market', name: 'Рынок', cost: 14, tech: 'trade', requiresBuilding: null, coastalOnly: false, effectLabel: '+4 золота', gold: 4 },
-  { id: 'walls', name: 'Стены', cost: 16, tech: 'masonry', requiresBuilding: null, coastalOnly: false, effectLabel: '+40 HP города', maxHpBonus: 40 },
-  { id: 'port', name: 'Порт', cost: 16, tech: 'navigation', requiresBuilding: null, coastalOnly: true, effectLabel: '+2 еды, +2 зол.', food: 2, gold: 2 },
-  { id: 'arena', name: 'Арена', cost: 18, tech: 'citizenship_tech', requiresBuilding: null, coastalOnly: false, effectLabel: '+2 счастья', happiness: 2 },
-  { id: 'museum', name: 'Музей', cost: 24, tech: 'printing', requiresBuilding: 'monument', coastalOnly: false, effectLabel: '+4 культуры', culture: 4 },
-  { id: 'university', name: 'Университет', cost: 26, tech: 'education', requiresBuilding: 'library', coastalOnly: false, effectLabel: '+1 науки/жит.', sciencePerPop: 1 },
-  { id: 'factory', name: 'Фабрика', cost: 30, tech: 'steam', requiresBuilding: 'workshop', coastalOnly: false, effectLabel: '+5 пр.', production: 5 },
+  { id: 'granary', name: 'Амбар', cost: 30, tech: null, requiresBuilding: null, coastalOnly: false, effectLabel: '+2 еды', food: 2 },
+  { id: 'monument', name: 'Памятник', cost: 30, tech: null, requiresBuilding: null, coastalOnly: false, effectLabel: '+2 культуры', culture: 2 },
+  { id: 'workshop', name: 'Мастерская', cost: 42, tech: 'craft', requiresBuilding: null, coastalOnly: false, effectLabel: '+3 пр.', production: 3 },
+  { id: 'library', name: 'Библиотека', cost: 42, tech: 'writing', requiresBuilding: null, coastalOnly: false, effectLabel: '+3 науки', science: 3 },
+  { id: 'market', name: 'Рынок', cost: 42, tech: 'trade', requiresBuilding: null, coastalOnly: false, effectLabel: '+4 золота', gold: 4 },
+  { id: 'walls', name: 'Стены', cost: 48, tech: 'masonry', requiresBuilding: null, coastalOnly: false, effectLabel: '+40 HP города', maxHpBonus: 40 },
+  { id: 'port', name: 'Порт', cost: 48, tech: 'navigation', requiresBuilding: null, coastalOnly: true, effectLabel: '+2 еды, +2 зол.', food: 2, gold: 2 },
+  { id: 'arena', name: 'Арена', cost: 54, tech: 'citizenship_tech', requiresBuilding: null, coastalOnly: false, effectLabel: '+2 счастья', happiness: 2 },
+  { id: 'museum', name: 'Музей', cost: 72, tech: 'printing', requiresBuilding: 'monument', coastalOnly: false, effectLabel: '+4 культуры', culture: 4 },
+  { id: 'university', name: 'Университет', cost: 78, tech: 'education', requiresBuilding: 'library', coastalOnly: false, effectLabel: '+1 науки/жит.', sciencePerPop: 1 },
+  { id: 'factory', name: 'Фабрика', cost: 90, tech: 'steam', requiresBuilding: 'workshop', coastalOnly: false, effectLabel: '+5 пр.', production: 5 },
 ];
 
 export const BUILDING_BY_ID: Record<BuildingId, BuildingDef> = Object.fromEntries(
@@ -518,10 +551,10 @@ export interface WonderDef {
 }
 
 export const WONDERS: readonly WonderDef[] = [
-  { id: 'gardens', name: 'Сады', cost: 24, era: 0, effectLabel: '+2 еды 4 старейшим городам' },
-  { id: 'lighthouse', name: 'Маяк', cost: 36, era: 1, effectLabel: '+1 морск. ход, +3 зол. столице' },
-  { id: 'academy', name: 'Академия', cost: 48, era: 2, effectLabel: '+15% науки державы' },
-  { id: 'opera', name: 'Опера', cost: 60, era: 3, effectLabel: '+8 культуры' },
+  { id: 'gardens', name: 'Висячие сады', cost: 72, era: 0, effectLabel: '+2 еды 4 старейшим городам' },
+  { id: 'lighthouse', name: 'Фаросский маяк', cost: 108, era: 1, effectLabel: '+1 морск. ход, +3 зол. столице' },
+  { id: 'academy', name: 'Великая академия', cost: 144, era: 2, effectLabel: '+15% науки державы' },
+  { id: 'opera', name: 'Сиднейская опера', cost: 180, era: 3, effectLabel: '+8 культуры' },
 ];
 
 export const WONDER_BY_ID: Record<WonderId, WonderDef> = Object.fromEntries(
@@ -539,11 +572,11 @@ export interface ProjectDef {
 }
 
 export const PROJECTS: readonly ProjectDef[] = [
-  { id: 'spaceport', name: 'Космодром', cost: 45, techs: ['rocketry'], effectLabel: 'Открывает модули корабля' },
-  { id: 'module_engine', name: 'Двигатель корабля', cost: 30, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 1/3 для научной победы' },
-  { id: 'module_habitat', name: 'Жилой модуль', cost: 30, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 2/3 для научной победы' },
-  { id: 'module_nav', name: 'Навигация корабля', cost: 30, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 3/3 для научной победы' },
-  { id: 'world_fair', name: 'Всемирная выставка', cost: 65, techs: ['comms'], requiresBranches: 2, effectLabel: 'Культурная победа' },
+  { id: 'spaceport', name: 'Космодром', cost: 135, techs: ['rocketry'], effectLabel: 'Открывает модули корабля' },
+  { id: 'module_engine', name: 'Двигатель корабля', cost: 90, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 1/3 для научной победы' },
+  { id: 'module_habitat', name: 'Жилой модуль', cost: 90, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 2/3 для научной победы' },
+  { id: 'module_nav', name: 'Навигация корабля', cost: 90, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 3/3 для научной победы' },
+  { id: 'world_fair', name: 'Всемирная выставка', cost: 195, techs: ['comms'], requiresBranches: 2, effectLabel: 'Культурная победа' },
 ];
 
 export const PROJECT_BY_ID: Record<ProjectId, ProjectDef> = Object.fromEntries(
@@ -573,57 +606,57 @@ export interface UnitTypeDef {
 
 export const UNIT_TYPES: Record<UnitTypeId, UnitTypeDef> = {
   settler: {
-    id: 'settler', name: 'Поселенец', cost: 16, melee: 0, ranged: 0, range: 0, moves: 3, vision: 2,
+    id: 'settler', name: 'Поселенец', cost: 48, melee: 0, ranged: 0, range: 0, moves: 3, vision: 2,
     upkeep: 0, civilian: true, naval: false, siege: false, tech: null, resource: null, coastalOnly: false,
     symbol: '⚑', upgradesTo: [], isWarriorLine: false,
   },
   scout: {
-    id: 'scout', name: 'Разведчик', cost: 8, melee: 7, ranged: 0, range: 1, moves: 4, vision: 3,
+    id: 'scout', name: 'Разведчик', cost: 24, melee: 7, ranged: 0, range: 1, moves: 4, vision: 3,
     upkeep: 1, civilian: false, naval: false, siege: false, tech: null, resource: null, coastalOnly: false,
     symbol: '➤', upgradesTo: [], isWarriorLine: false,
   },
   warrior: {
-    id: 'warrior', name: 'Воин', cost: 10, melee: 12, ranged: 0, range: 1, moves: 2, vision: 2,
+    id: 'warrior', name: 'Воин', cost: 30, melee: 12, ranged: 0, range: 1, moves: 2, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: false, tech: null, resource: null, coastalOnly: false,
     symbol: '⚔', upgradesTo: ['swordsman', 'infantry'], isWarriorLine: true,
   },
   archer: {
-    id: 'archer', name: 'Лучник', cost: 14, melee: 8, ranged: 13, range: 2, moves: 2, vision: 2,
+    id: 'archer', name: 'Лучник', cost: 42, melee: 8, ranged: 13, range: 2, moves: 2, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: false, tech: 'masonry', resource: null, coastalOnly: false,
     symbol: '➶', upgradesTo: [], isWarriorLine: false,
   },
   swordsman: {
-    id: 'swordsman', name: 'Мечник', cost: 18, melee: 18, ranged: 0, range: 1, moves: 2, vision: 2,
+    id: 'swordsman', name: 'Мечник', cost: 54, melee: 18, ranged: 0, range: 1, moves: 2, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: false, tech: 'craft', resource: 'iron', coastalOnly: false,
     symbol: '🛡', upgradesTo: ['infantry'], isWarriorLine: true,
   },
   ship: {
-    id: 'ship', name: 'Корабль', cost: 20, melee: 16, ranged: 17, range: 2, moves: 4, vision: 2,
+    id: 'ship', name: 'Корабль', cost: 60, melee: 16, ranged: 17, range: 2, moves: 4, vision: 2,
     upkeep: 2, civilian: false, naval: true, siege: false, tech: 'navigation', resource: null, coastalOnly: true,
     symbol: '⛵', upgradesTo: [], isWarriorLine: false,
   },
   cavalry: {
-    id: 'cavalry', name: 'Конница', cost: 24, melee: 23, ranged: 0, range: 1, moves: 4, vision: 2,
+    id: 'cavalry', name: 'Конница', cost: 72, melee: 23, ranged: 0, range: 1, moves: 4, vision: 2,
     upkeep: 2, civilian: false, naval: false, siege: false, tech: 'mechanics', resource: 'horses', coastalOnly: false,
     symbol: '♞', upgradesTo: ['tank'], isWarriorLine: false,
   },
   catapult: {
-    id: 'catapult', name: 'Катапульта', cost: 22, melee: 9, ranged: 18, range: 2, moves: 2, vision: 2,
+    id: 'catapult', name: 'Катапульта', cost: 66, melee: 9, ranged: 18, range: 2, moves: 2, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: true, tech: 'mechanics', resource: null, coastalOnly: false,
     symbol: '☄', upgradesTo: ['artillery'], isWarriorLine: false,
   },
   infantry: {
-    id: 'infantry', name: 'Пехота', cost: 32, melee: 32, ranged: 0, range: 1, moves: 2, vision: 2,
+    id: 'infantry', name: 'Пехота', cost: 96, melee: 32, ranged: 0, range: 1, moves: 2, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: false, tech: 'ballistics', resource: null, coastalOnly: false,
     symbol: '⛨', upgradesTo: [], isWarriorLine: true,
   },
   artillery: {
-    id: 'artillery', name: 'Артиллерия', cost: 36, melee: 15, ranged: 30, range: 3, moves: 2, vision: 2,
+    id: 'artillery', name: 'Артиллерия', cost: 108, melee: 15, ranged: 30, range: 3, moves: 2, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: true, tech: 'ballistics', resource: null, coastalOnly: false,
     symbol: '✹', upgradesTo: [], isWarriorLine: false,
   },
   tank: {
-    id: 'tank', name: 'Танк', cost: 44, melee: 40, ranged: 0, range: 1, moves: 4, vision: 2,
+    id: 'tank', name: 'Танк', cost: 132, melee: 40, ranged: 0, range: 1, moves: 4, vision: 2,
     upkeep: 2, civilian: false, naval: false, siege: false, tech: 'engine', resource: 'oil', coastalOnly: false,
     symbol: '▣', upgradesTo: [], isWarriorLine: false,
   },
@@ -681,8 +714,8 @@ export interface PolicyBranchDef {
 export const POLICY_BRANCHES: readonly PolicyBranchDef[] = [
   { id: 'enlightenment', name: 'Просвещение', tiers: ['+2 науки в столице', '+1 науки библиотекам', '+15% науки'] },
   { id: 'art', name: 'Искусство', tiers: ['+1 культуры памятникам', '+15% к чудесам', '+2 культуры музеям'] },
-  { id: 'citizenship', name: 'Гражданство', tiers: ['+2 счастья', 'Улучшения стоят 8', '+15% пр. зданий'] },
-  { id: 'warfare', name: 'Военное дело', tiers: ['+1 обзора воинам и преемникам', 'Содержание 3 отрядов бесплатно', '+10% силы на своей земле'] },
+  { id: 'citizenship', name: 'Гражданство', tiers: ['+2 счастья', 'Улучшения стоят 14', '+15% пр. зданий'] },
+  { id: 'warfare', name: 'Военное дело', tiers: ['+1 обзора воинов и преемников', 'Содержание 3 отрядов бесплатно', '+10% силы на своей земле'] },
   { id: 'exchange', name: 'Обмен', tiers: ['+1 золота рынкам', '+1 торговый маршрут', '+2 золота за маршрут'] },
 ];
 
@@ -700,10 +733,10 @@ export const CITY_PROFILES: readonly { id: CityProfileId; name: string; preferre
 ];
 
 export const GREAT_PEOPLE: Record<GreatPersonId, { id: GreatPersonId; name: string; condition: string; reward: string }> = {
-  architect: { id: 'architect', name: 'Архитектор', condition: '3 города', reward: '+12 производства в столице' },
-  scientist: { id: 'scientist', name: 'Учёный', condition: '4 технологии', reward: '+25 науки' },
-  poet: { id: 'poet', name: 'Поэт', condition: '2 чуда', reward: '+30 культуры' },
-  general: { id: 'general', name: 'Полководец', condition: '3 уничтоженных отряда', reward: 'Лечение войск на +20' },
+  architect: { id: 'architect', name: 'Архитектор', condition: '3 города', reward: '+36 производства в столице' },
+  scientist: { id: 'scientist', name: 'Учёный', condition: '4 технологии', reward: '+75 науки' },
+  poet: { id: 'poet', name: 'Поэт', condition: '2 чуда', reward: '+90 культуры' },
+  general: { id: 'general', name: 'Полководец', condition: '3 уничтоженных отряда', reward: 'Лечение войск на +25' },
 };
 
 export interface MapSizeSpec {
@@ -728,6 +761,6 @@ export const COURSES: Record<CourseId, { id: CourseId; name: string; description
   expansion: {
     id: 'expansion',
     name: 'Экспансия',
-    description: '+35% производства поселенцев и 6 стартового производства новым городам',
+    description: '+35% производства поселенцев и 18 стартового производства новым городам',
   },
 };

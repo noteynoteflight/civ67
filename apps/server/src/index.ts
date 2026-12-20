@@ -37,6 +37,7 @@ export async function buildServer(cfg: ServerConfig) {
       displayName?: string;
       nation?: NationId;
       maxSeats?: number;
+      maxTurns?: number;
       botCount?: number;
       firstHalfSec?: number;
       secondHalfSec?: number;

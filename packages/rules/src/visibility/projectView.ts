@@ -1,4 +1,11 @@
-import { ATTACK_COOLDOWN_MS, RESOURCES, UNIT_TYPES, getUnitStats } from '@veka/content';
+import {
+  ATTACK_COOLDOWN_MS,
+  BORDER_CULTURE_STEP,
+  PROMOTION_XP_THRESHOLDS,
+  RESOURCES,
+  UNIT_TYPES,
+  getUnitStats,
+} from '@veka/content';
 import type {
   CityDetailView,
   PlayerView,
@@ -59,6 +66,34 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
     let citySnap: TileView['city'] = null;
     const liveCity = citiesByCoord.get(key);
     if (isVis && liveCity) {
+      let turnsToGrow: number | undefined;
+      let buildingName: string | null = null;
+      let buildingTurnsLeft: number | null = null;
+      if (liveCity.owner === seatId) {
+        const cy = computeCityYields(state, liveCity);
+        const need = getFoodNeededForGrowth(liveCity.population);
+        if (cy.netFood > 0) turnsToGrow = Math.max(1, Math.ceil((need - liveCity.foodStored) / cy.netFood));
+        const activeOrder = liveCity.queue[0];
+        if (activeOrder) {
+          const meta = getOrderCostAndName(seat, activeOrder.kind, activeOrder.refId);
+          if (meta) {
+            const inv = liveCity.productionByOrder[`${activeOrder.kind}:${activeOrder.refId}`] ?? 0;
+            const eff = Math.max(0.5, getOrderEffectiveProduction(state, liveCity, activeOrder.kind, activeOrder.refId, cy.production));
+            buildingName = meta.name;
+            buildingTurnsLeft = Math.max(1, Math.ceil((meta.cost - inv) / eff));
+          }
+        } else {
+          const autoB = pickAutoBuilding(state, liveCity);
+          if (autoB) {
+            const meta = getOrderCostAndName(seat, 'building', autoB);
+            if (meta) {
+              const eff = Math.max(0.5, getOrderEffectiveProduction(state, liveCity, 'building', autoB, cy.production));
+              buildingName = meta.name;
+              buildingTurnsLeft = Math.max(1, Math.ceil(meta.cost / eff));
+            }
+          }
+        }
+      }
       citySnap = {
         id: liveCity.id,
         name: liveCity.name,
@@ -75,6 +110,8 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
         seenTurn: state.turn,
         canShoot: liveCity.owner === seatId && liveCity.lastShotTurn !== state.turn,
         strength: getCityStrength(state, liveCity),
+        ...(turnsToGrow !== undefined ? { turnsToGrow } : {}),
+        ...(buildingName !== null ? { buildingName, buildingTurnsLeft } : {}),
       };
     } else if (!isVis && seat.rememberedCities[key]) {
       const rem = seat.rememberedCities[key]!;
@@ -90,6 +127,7 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       resource: showResource ? tile.resource : null,
       improvement: tile.improvement,
       road: tile.road,
+      ...(tile.ruins ? { ruins: true } : {}),
       ownerSeat,
       ownerCity: ownerCity && (isVis || ownerCity.owner === seatId || seat.rememberedCities[tileKey(ownerCity.q, ownerCity.r)]) ? ownerCity.id : null,
       workedByCity: ownerSeat === seatId ? tile.workedByCity : null,
@@ -108,6 +146,8 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
     const stats = getUnitStats(u.type, ownerSeat.nation);
     const cooldownLeftMs =
       u.lastAttackAt > 0 ? Math.max(0, u.lastAttackAt + ATTACK_COOLDOWN_MS - nowMs) : 0;
+    const promoLevel = u.promotions.length + u.promotionsReady;
+    const nextPromoXp = PROMOTION_XP_THRESHOLDS[promoLevel] ?? PROMOTION_XP_THRESHOLDS[PROMOTION_XP_THRESHOLDS.length - 1]!;
     units.push({
       id: u.id,
       owner: u.owner,
@@ -126,6 +166,13 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       melee: stats.melee,
       ranged: stats.ranged,
       skipped: u.skipped,
+      fortified: u.fortified,
+      fortifiedTurns: u.fortifiedTurns,
+      autoExplore: u.autoExplore,
+      xp: u.xp,
+      nextPromoXp,
+      promotionsReady: u.owner === seatId ? u.promotionsReady : 0,
+      promotions: u.promotions.slice(),
       embarked: u.embarked,
       lastAttackAt: u.lastAttackAt,
       lastAttackTurn: u.lastAttackTurn,
@@ -184,7 +231,7 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       foodStored: c.foodStored,
       foodNeeded: getFoodNeededForGrowth(c.population),
       cultureStored: c.cultureStored,
-      cultureNeeded: 4,
+      cultureNeeded: BORDER_CULTURE_STEP,
       netFood: y.netFood,
       netProduction: y.production,
       netGold: y.gold,
@@ -322,7 +369,11 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       ready: seat.ready,
       alive: seat.alive,
       takenBotOnce: seat.takenBotOnce,
-      freeUnitsCount: units.filter((u) => u.owner === seatId && !u.skipped && u.moves > 0).length,
+      freeUnitsCount: units.filter((u) => u.owner === seatId && !u.skipped && !u.fortified && !u.autoExplore && u.moves > 0).length,
+      promotionsReadyCount: units.filter((u) => u.owner === seatId && u.promotionsReady > 0).length,
+      goldenAgeTurns: seat.goldenAgeTurns,
+      goldenAgePoints: seat.goldenAgePoints,
+      goldenAgeNeeded: seat.goldenAgeNeeded,
     },
     seats,
     tiles,

@@ -64,6 +64,9 @@ export function getTileYield(state: MatchState, tile: TileState, seat: SeatState
     if (seat.nation === 'mali' && tile.improvement === 'mine') {
       gold += 1;
     }
+    if (seat.goldenAgeTurns > 0 && gold > 0) {
+      gold += 1;
+    }
   }
   return { food, production, gold };
 }
@@ -276,7 +279,7 @@ export function assignWorkersForCity(state: MatchState, city: CityState): void {
 }
 
 export function getFoodNeededForGrowth(population: number): number {
-  return 6 + 2 * population;
+  return 15 + 4 * population;
 }
 
 export function computeCityYields(state: MatchState, city: CityState): {
@@ -360,6 +363,11 @@ export function computeCityYields(state: MatchState, city: CityState): {
     netFood = floorCents(netFood * (1 + pct / 100));
     if (happy < -5) netFood = floorCents(netFood * 0.5);
     else if (happy < 0) netFood = floorCents(netFood * 0.75);
+  }
+
+  if (seat.goldenAgeTurns > 0) {
+    production = floorCents(production * 1.2);
+    culture = floorCents(culture * 1.2);
   }
 
   return {

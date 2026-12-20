@@ -33,6 +33,7 @@ export interface TileState {
   resource: ResourceId | null;
   improvement: ImprovementId | null;
   road: boolean;
+  ruins?: boolean;
   ownerCity: string | null;
   workedByCity: string | null;
   lockedByCity: string | null;
@@ -85,6 +86,12 @@ export interface UnitState {
   lastAttackAt: number;
   lastAttackTurn: number;
   skipped: boolean;
+  fortified: boolean;
+  fortifiedTurns: number;
+  autoExplore: boolean;
+  xp: number;
+  promotionsReady: number;
+  promotions: string[];
   movedThisTurn: boolean;
   attackedThisTurn: boolean;
   embarked: boolean;
@@ -129,6 +136,10 @@ export interface SeatState {
   gold: number;
   scienceStored: number;
   cultureStored: number;
+  goldenAgePoints: number;
+  goldenAgeNeeded: number;
+  goldenAgeTurns: number;
+  goldenAgesTriggered: number;
   currentTech: TechId | null;
   techProgress: Record<string, number>;
   techs: TechId[];

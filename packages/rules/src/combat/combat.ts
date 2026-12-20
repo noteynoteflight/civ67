@@ -239,16 +239,43 @@ export function computeCombatForecast(
   const attOnOwn = isOnOwnTerritory(state, attacker.owner, attacker.q, attacker.r) && attSeat.policies.warfare >= 3;
   let attPct = 0;
   if (attOnOwn) attPct += 10;
+  // Flanking bonus (+10% per adjacent friendly combat unit next to target, excluding attacker)
+  let flankingBonusPct = 0;
+  if (!isRanged) {
+    const flankAllies = Object.values(state.units).filter(
+      (u) =>
+        u.id !== attacker.id &&
+        u.owner === attacker.owner &&
+        !UNIT_TYPES[u.type].civilian &&
+        hexDist([u.q, u.r], [tq, tr]) === 1,
+    ).length;
+    flankingBonusPct = flankAllies * 10;
+    attPct += flankingBonusPct;
+  }
+  const attackerPromoPct = attacker.promotions.filter((p) => p === 'assault').length * 15;
+  attPct += attackerPromoPct;
+
   let rawAtt = isRanged ? attDef.ranged : attDef.melee;
   if (!isRanged && attDef.attackBonus) rawAtt += attDef.attackBonus;
   if (attacker.supplyPenalty) rawAtt *= 0.75;
   if (isRanged && attDef.siege && targetKind === 'city') rawAtt *= 2;
   const attStr = rawAtt * (1 + attPct / 100);
 
+  let fortifyBonusPct = 0;
+  let defenderPromoPct = 0;
+  if (targetKind === 'unit') {
+    const defUnit = state.units[targetId]!;
+    if (defUnit.fortified) {
+      fortifyBonusPct = defUnit.fortifiedTurns >= 2 ? 40 : 20;
+    }
+    defenderPromoPct = defUnit.promotions.filter((p) => p === 'entrench').length * 15;
+  }
+
   let defPct = terrainBonusPct;
   if (riverPenalty) defPct += 20;
   if (garrisonBonus) defPct += 20;
   if (targetOnOwn) defPct += 10;
+  defPct += fortifyBonusPct + defenderPromoPct;
   const defStr = defBaseStr * (1 + defPct / 100);
 
   const attackerDamage = computeDamage(attStr, defStr);
@@ -300,6 +327,10 @@ export function computeCombatForecast(
     terrainBonusPct,
     riverPenalty,
     garrisonBonus,
+    flankingBonusPct,
+    fortifyBonusPct,
+    attackerPromoPct,
+    defenderPromoPct,
     ranged: isRanged,
     siegeBonus: isRanged && attDef.siege && targetKind === 'city',
     canAttack,
@@ -307,6 +338,57 @@ export function computeCombatForecast(
   };
   if (reason) result.reason = reason;
   return result;
+}
+
+export function isZoCMove(state: MatchState, unit: UnitState, from: Coord, to: Coord): boolean {
+  if (UNIT_TYPES[unit.type].civilian) return false;
+  const adjacentEnemiesFrom = Object.values(state.units).filter((u) => {
+    if (u.owner === unit.owner || UNIT_TYPES[u.type].civilian) return false;
+    if (getRelation(state, unit.owner, u.owner).status !== 'war') return false;
+    return hexDist(from, [u.q, u.r]) === 1;
+  });
+  return adjacentEnemiesFrom.some((e) => hexDist(to, [e.q, e.r]) === 1);
+}
+
+export function findUnitPath(state: MatchState, unit: UnitState, goal: Coord, maxSteps = 24): Coord[] {
+  const startKey = tileKey(unit.q, unit.r);
+  const goalKey = tileKey(goal[0], goal[1]);
+  if (startKey === goalKey) return [];
+
+  const distMap = new Map<string, number>();
+  const prevMap = new Map<string, Coord>();
+  const open: { coord: Coord; cost: number }[] = [{ coord: [unit.q, unit.r], cost: 0 }];
+  distMap.set(startKey, 0);
+
+  let iters = 0;
+  while (open.length > 0 && iters++ < 600) {
+    open.sort((a, b) => a.cost - b.cost);
+    const current = open.shift()!;
+    const ck = tileKey(current.coord[0], current.coord[1]);
+    if (ck === goalKey) break;
+    if (current.cost > (distMap.get(ck) ?? Infinity)) continue;
+
+    for (const next of hexNeighbors(current.coord[0], current.coord[1])) {
+      const step = computeStepCost(state, unit, current.coord, next);
+      if (!step.legal) continue;
+      const nk = tileKey(next[0], next[1]);
+      const nCost = current.cost + Math.min(4, Math.max(0.5, step.cost));
+      if (nCost < (distMap.get(nk) ?? Infinity)) {
+        distMap.set(nk, nCost);
+        prevMap.set(nk, current.coord);
+        open.push({ coord: next, cost: nCost });
+      }
+    }
+  }
+
+  if (!prevMap.has(goalKey)) return [];
+  const path: Coord[] = [];
+  let cur: Coord | undefined = goal;
+  while (cur && tileKey(cur[0], cur[1]) !== startKey && path.length < maxSteps) {
+    path.push(cur);
+    cur = prevMap.get(tileKey(cur[0], cur[1]));
+  }
+  return path.reverse();
 }
 
 export function retreatGarrison(state: MatchState, unit: UnitState, fromCity: CityState): boolean {

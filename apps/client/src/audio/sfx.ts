@@ -1,4 +1,4 @@
-// Lightweight procedural Web Audio synthesizer for subtle 4X feedback sounds.
+// Lightweight procedural Web Audio synthesizer for subtle Civilization-style 4X feedback sounds.
 class SoundEngine {
   private ctx: AudioContext | null = null;
   public enabled = true;
@@ -46,6 +46,11 @@ class SoundEngine {
     this.tone(240, 150, 0.07, 'triangle', 0.035, 0.04);
   }
 
+  fortify(): void {
+    this.tone(150, 90, 0.14, 'triangle', 0.08);
+    this.tone(300, 220, 0.08, 'sine', 0.04, 0.03);
+  }
+
   attack(): void {
     this.tone(220, 65, 0.16, 'sawtooth', 0.07);
     this.tone(880, 220, 0.09, 'square', 0.04, 0.02);
@@ -60,6 +65,23 @@ class SoundEngine {
     this.tone(330, 330, 0.22, 'triangle', 0.07, 0);
     this.tone(440, 440, 0.24, 'triangle', 0.07, 0.08);
     this.tone(554.37, 554.37, 0.34, 'triangle', 0.07, 0.16);
+  }
+
+  ruins(): void {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      this.tone(f, f * 1.01, 0.22, 'sine', 0.06, i * 0.055);
+    });
+  }
+
+  promote(): void {
+    this.tone(392, 392, 0.14, 'triangle', 0.07, 0);
+    this.tone(587.33, 587.33, 0.28, 'triangle', 0.08, 0.09);
+  }
+
+  goldenAge(): void {
+    [261.63, 329.63, 392, 493.88, 523.25].forEach((f, i) => {
+      this.tone(f, f, 0.48, 'triangle', 0.065, i * 0.09);
+    });
   }
 
   tech(): void {

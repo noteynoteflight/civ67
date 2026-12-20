@@ -85,6 +85,45 @@ export const CommandSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     ...BaseCommandFields,
+    type: z.literal('FORTIFY'),
+    unit: z.string().min(1).max(40),
+    revision: z.number().int().min(0),
+  }),
+  z.object({
+    ...BaseCommandFields,
+    type: z.literal('AUTO_EXPLORE'),
+    unit: z.string().min(1).max(40),
+    revision: z.number().int().min(0),
+    enabled: z.boolean(),
+  }),
+  z.object({
+    ...BaseCommandFields,
+    type: z.literal('PROMOTE'),
+    unit: z.string().min(1).max(40),
+    revision: z.number().int().min(0),
+    promotion: z.enum(['assault', 'entrench', 'instant_heal']),
+  }),
+  z.object({
+    ...BaseCommandFields,
+    type: z.literal('DISBAND'),
+    unit: z.string().min(1).max(40),
+    revision: z.number().int().min(0),
+  }),
+  z.object({
+    ...BaseCommandFields,
+    type: z.literal('MOVE_PATH'),
+    unit: z.string().min(1).max(40),
+    revision: z.number().int().min(0),
+    to: CoordSchema,
+  }),
+  z.object({
+    ...BaseCommandFields,
+    type: z.literal('BUY_ORDER'),
+    city: z.string().min(1).max(40),
+    order: QueueOrderSchema,
+  }),
+  z.object({
+    ...BaseCommandFields,
     type: z.literal('UPGRADE'),
     unit: z.string().min(1).max(40),
     revision: z.number().int().min(0),
@@ -236,6 +275,10 @@ export interface CombatForecast {
   terrainBonusPct: number;
   riverPenalty: boolean;
   garrisonBonus: boolean;
+  flankingBonusPct: number;
+  fortifyBonusPct: number;
+  attackerPromoPct: number;
+  defenderPromoPct: number;
   ranged: boolean;
   siegeBonus: boolean;
   canAttack: boolean;
@@ -252,6 +295,7 @@ export interface TileView {
   resource?: string | null;
   improvement?: string | null;
   road?: boolean;
+  ruins?: boolean;
   ownerSeat?: string | null;
   ownerCity?: string | null;
   workedByCity?: string | null;
@@ -272,6 +316,9 @@ export interface TileView {
     seenTurn: number;
     canShoot?: boolean;
     strength?: number;
+    turnsToGrow?: number;
+    buildingName?: string | null;
+    buildingTurnsLeft?: number | null;
   } | null;
 }
 
@@ -293,6 +340,13 @@ export interface UnitView {
   melee: number;
   ranged: number;
   skipped: boolean;
+  fortified: boolean;
+  fortifiedTurns: number;
+  autoExplore: boolean;
+  xp: number;
+  nextPromoXp: number;
+  promotionsReady: number;
+  promotions: string[];
   embarked: boolean;
   lastAttackAt: number;
   lastAttackTurn: number;
@@ -488,6 +542,10 @@ export interface PlayerView {
     alive: boolean;
     takenBotOnce: boolean;
     freeUnitsCount: number;
+    promotionsReadyCount: number;
+    goldenAgeTurns: number;
+    goldenAgePoints: number;
+    goldenAgeNeeded: number;
   };
   seats: SeatSummaryView[];
   tiles: TileView[];
@@ -512,6 +570,7 @@ export interface RoomLobbyInfo {
   hostSeatId: string;
   seed: string;
   maxSeats: number;
+  maxTurns: number;
   firstHalfSec: number;
   secondHalfSec: number;
   seats: {
@@ -547,6 +606,7 @@ export const ClientWsMessageSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('LOBBY_CONFIG'),
     botCount: z.number().int().min(0).max(7).optional(),
+    maxTurns: z.number().int().min(40).max(250).optional(),
     firstHalfSec: z.number().int().min(15).max(300).optional(),
     secondHalfSec: z.number().int().min(15).max(300).optional(),
     seed: z.string().min(1).max(64).optional(),

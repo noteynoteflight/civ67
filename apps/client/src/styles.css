@@ -303,18 +303,113 @@ input[type='range'] {
   gap: 5px;
 }
 
-/* Bottom-Right: Turn, Timer, Ready & Minimap */
-.hud-bottom-right {
+/* Bottom-Right: Stack with Hover Tooltip, Smart Action & Turn/Minimap Panel */
+.hud-br-stack {
   position: fixed;
   bottom: 8px;
   right: 8px;
-  width: 232px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  transform-origin: bottom right;
+  transform: scale(var(--hud-scale));
+  pointer-events: none;
+}
+
+.hud-bottom-right {
+  width: 242px;
   padding: 6px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transform-origin: bottom right;
-  transform: scale(var(--hud-scale));
+}
+
+.tile-tooltip {
+  width: 242px;
+  padding: 6px 9px;
+  pointer-events: none;
+  background: rgba(16, 30, 32, 0.94);
+}
+
+.smart-action-btn {
+  width: 242px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main);
+  cursor: pointer;
+  text-align: center;
+  border-color: var(--gold-bright);
+  background: linear-gradient(180deg, #274449, #182c30);
+}
+
+.smart-action-btn.gold {
+  background: linear-gradient(180deg, #8b6d34, #5c451d);
+}
+
+.smart-action-btn:hover {
+  filter: brightness(1.12);
+}
+
+.golden-age-pill {
+  color: var(--gold-bright);
+}
+
+.golden-age-pill.active {
+  background: linear-gradient(180deg, rgba(212, 165, 58, 0.35), rgba(145, 102, 24, 0.35));
+  border: 1px solid var(--gold-bright);
+  box-shadow: 0 0 10px rgba(227, 194, 125, 0.45);
+  color: #fff2c2;
+  padding: 1px 6px;
+}
+
+.xp-bar {
+  height: 5px;
+  background: #0d1719;
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid rgba(185, 154, 100, 0.35);
+}
+
+.xp-bar > div {
+  height: 100%;
+  background: linear-gradient(90deg, #c99935, #f5d87e);
+}
+
+.status-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(120, 145, 150, 0.25);
+  border: 1px solid rgba(185, 154, 100, 0.5);
+  color: var(--text-main);
+}
+
+.status-badge.info {
+  background: rgba(58, 125, 178, 0.35);
+  border-color: #78c8e8;
+}
+
+.status-badge.gold {
+  background: rgba(190, 142, 42, 0.35);
+  border-color: var(--gold-bright);
+  color: #ffe9a8;
+}
+
+.promo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 0;
+  border-top: 1px solid rgba(185, 154, 100, 0.25);
+  border-bottom: 1px solid rgba(185, 154, 100, 0.25);
+}
+
+.alert-pill.gold {
+  background: linear-gradient(180deg, rgba(139, 109, 52, 0.96), rgba(92, 69, 29, 0.96));
+  color: #fff2c2;
 }
 
 .br-top {

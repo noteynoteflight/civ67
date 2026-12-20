@@ -1,15 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BUY_TILE_COST,
   CITY_PROFILES,
+  DISCOUNTED_IMPROVEMENT_COST,
   IMPROVEMENTS,
+  IMPROVEMENT_COST,
+  MAX_TURNS,
   NATIONS,
   NATION_BY_ID,
+  PROMOTIONS,
   RESOURCES,
+  ROAD_COST,
+  ROME_ROAD_COST,
   TECH_BY_ID,
   TERRAINS,
   UNIT_TYPES,
+  formatGameYear,
   type CityProfileId,
   type NationId,
+  type PromotionId,
   type ResourceId,
   type TechId,
   type TerrainId,
@@ -39,6 +48,7 @@ export function App() {
   const [playerName, setPlayerName] = useState('Игрок');
   const [pickedNation, setPickedNation] = useState<NationId>('rome');
   const [botCount, setBotCount] = useState(3);
+  const [maxTurns, setMaxTurns] = useState<number>(MAX_TURNS);
   const [joinRoomId, setJoinRoomId] = useState(() => new URLSearchParams(window.location.search).get('room') ?? '');
   const [joinInvite, setJoinInvite] = useState(() => new URLSearchParams(window.location.search).get('invite') ?? '');
   const [busy, setBusy] = useState(false);
@@ -49,6 +59,7 @@ export function App() {
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
   const [selectedCityId, setSelectedCityId] = useState<string | null>(null);
   const [hoveredTile, setHoveredTile] = useState<Coord | null>(null);
+  const [disbandConfirmId, setDisbandConfirmId] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalId>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -62,6 +73,8 @@ export function App() {
   const cmdCounterRef = useRef(1);
   const centeredOnceRef = useRef(false);
   const lastTurnRef = useRef<number>(0);
+  const seenFeedIdsRef = useRef<Set<string>>(new Set());
+  const feedSeededRef = useRef(false);
 
   const showToast = useCallback((text: string) => {
     setToast(text);
@@ -103,6 +116,17 @@ export function App() {
               centeredOnceRef.current = true;
             }
           }
+          if (msg.kind === 'PATCH' && feedSeededRef.current) {
+            for (const ev of msg.view.feed) {
+              if (seenFeedIdsRef.current.has(ev.id)) continue;
+              const low = ev.text.toLowerCase();
+              if (low.includes('руин')) sfx.ruins();
+              else if (low.includes('золотой век')) sfx.goldenAge();
+            }
+          }
+          for (const ev of msg.view.feed) seenFeedIdsRef.current.add(ev.id);
+          feedSeededRef.current = true;
+
           if (lastTurnRef.current > 0 && msg.view.turn > lastTurnRef.current) {
             sfx.turn();
           }
@@ -162,6 +186,7 @@ export function App() {
           displayName: playerName || 'Игрок',
           nation: pickedNation,
           botCount,
+          maxTurns,
           quickStart,
         }),
       });
@@ -173,6 +198,8 @@ export function App() {
       localStorage.setItem(STORAGE_ROOM, data.roomId);
       localStorage.setItem(STORAGE_INVITE, data.inviteCode);
       centeredOnceRef.current = false;
+      feedSeededRef.current = false;
+      seenFeedIdsRef.current.clear();
       setRoomId(data.roomId);
       setInviteCode(data.inviteCode);
       setLobby(data.lobby);
@@ -277,9 +304,16 @@ export function App() {
     setCamera((c) => ({ ...c, x: p.x, y: p.y }));
   }, []);
 
+  const hoveredTileObj = useMemo(
+    () => (hoveredTile ? tileMap.get(tileKey(hoveredTile[0], hoveredTile[1])) ?? null : null),
+    [hoveredTile, tileMap],
+  );
+
   const cycleFreeUnit = useCallback(() => {
     if (!view) return;
-    const free = view.units.filter((u) => u.owner === view.mySeatId && !u.skipped && u.moves > 0);
+    const free = view.units.filter(
+      (u) => u.owner === view.mySeatId && !u.skipped && !u.fortified && !u.autoExplore && u.moves > 0,
+    );
     if (free.length === 0) {
       showToast('Все отряды сходили');
       return;
@@ -289,16 +323,30 @@ export function App() {
     setSelectedUnitId(next.id);
     setSelectedCityId(null);
     setSelectedTile([next.q, next.r]);
+    setDisbandConfirmId(null);
     jumpToCoord([next.q, next.r]);
     sfx.click();
   }, [view, selectedUnitId, jumpToCoord, showToast]);
 
-  // Keyboard shortcuts per docs/client.md & docs/HUD.md
+  const jumpToPromotableUnit = useCallback(() => {
+    if (!view) return;
+    const u = view.units.find((x) => x.owner === view.mySeatId && x.promotionsReady > 0);
+    if (!u) return;
+    setSelectedUnitId(u.id);
+    setSelectedCityId(null);
+    setSelectedTile([u.q, u.r]);
+    setDisbandConfirmId(null);
+    jumpToCoord([u.q, u.r]);
+    sfx.click();
+  }, [view, jumpToCoord]);
+
+  // Keyboard shortcuts per docs/client.md, docs/HUD.md & Civ V conventions
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (!view) return;
+      const lower = e.key.toLowerCase();
 
       if (e.key === 'Escape') {
         if (modal) setModal(null);
@@ -306,6 +354,7 @@ export function App() {
           setSelectedUnitId(null);
           setSelectedCityId(null);
           setSelectedTile(null);
+          setDisbandConfirmId(null);
         }
       } else if (e.key === 'Tab') {
         e.preventDefault();
@@ -319,6 +368,44 @@ export function App() {
         if (selectedUnit) jumpToCoord([selectedUnit.q, selectedUnit.r]);
         else if (selectedCity) jumpToCoord([selectedCity.q, selectedCity.r]);
         else if (view.cities[0]) jumpToCoord([view.cities[0].q, view.cities[0].r]);
+      } else if (!modal && selectedUnit && selectedUnit.owner === view.mySeatId && view.phase === 'active') {
+        if (lower === 'f' && !selectedUnit.civilian) {
+          e.preventDefault();
+          sfx.fortify();
+          sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+        } else if (lower === 'e') {
+          e.preventDefault();
+          sfx.click();
+          sendCommand({
+            type: 'AUTO_EXPLORE',
+            unit: selectedUnit.id,
+            revision: selectedUnit.revision,
+            enabled: !selectedUnit.autoExplore,
+          } as Omit<Command, 'id' | 'turn'>);
+        } else if (lower === 'b' && selectedUnit.type === 'settler') {
+          e.preventDefault();
+          sfx.found();
+          sendCommand({ type: 'FOUND', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+        } else if (lower === 's' && selectedUnit.moves > 0) {
+          e.preventDefault();
+          sfx.click();
+          sendCommand({ type: 'SKIP', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+        } else if (lower === 'u') {
+          const opts = UNIT_TYPES[selectedUnit.type as keyof typeof UNIT_TYPES]?.upgradesTo.filter((ut) => {
+            const def = UNIT_TYPES[ut];
+            return !def.tech || view.self.techs.includes(def.tech);
+          }) ?? [];
+          if (opts[0]) {
+            e.preventDefault();
+            sfx.coin();
+            sendCommand({
+              type: 'UPGRADE',
+              unit: selectedUnit.id,
+              revision: selectedUnit.revision,
+              targetType: opts[0],
+            } as Omit<Command, 'id' | 'turn'>);
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -336,6 +423,7 @@ export function App() {
 
     sfx.click();
     setSelectedTile(coord);
+    setDisbandConfirmId(null);
 
     if (myUnits.length > 0) {
       // Cycle stacked units on repeated click
@@ -401,10 +489,20 @@ export function App() {
       return;
     }
 
-    if (hexDist([selectedUnit.q, selectedUnit.r], coord) === 1) {
+    const dist = hexDist([selectedUnit.q, selectedUnit.r], coord);
+    if (dist === 1) {
       sfx.move();
       sendCommand({
         type: 'MOVE',
+        unit: selectedUnit.id,
+        revision: selectedUnit.revision,
+        to: coord,
+      } as Omit<Command, 'id' | 'turn'>);
+      setSelectedTile(coord);
+    } else if (dist > 1) {
+      sfx.move();
+      sendCommand({
+        type: 'MOVE_PATH',
         unit: selectedUnit.id,
         revision: selectedUnit.revision,
         to: coord,
@@ -420,13 +518,22 @@ export function App() {
         <div className="lobby-card">
           <div className="lobby-title">
             <h1>ВЕКА</h1>
-            <span className="ctx-sub">Одновременная 4X-стратегия · 40 ходов</span>
+            <span className="ctx-sub">Одновременная 4X-стратегия · {maxTurns} ходов</span>
           </div>
 
-          <div className="grid-2">
+          <div className="grid-3">
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <span className="ctx-sub">Ваше имя</span>
               <input className="input" value={playerName} onChange={(e) => setPlayerName(e.target.value)} maxLength={24} />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span className="ctx-sub">Темп партии</span>
+              <select className="select" value={maxTurns} onChange={(e) => setMaxTurns(Number(e.target.value))}>
+                <option value={60}>Быстрая (60 ходов)</option>
+                <option value={90}>Средняя (90 ходов)</option>
+                <option value={120}>Классическая (120 ходов)</option>
+                <option value={200}>Марафон (200 ходов)</option>
+              </select>
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <span className="ctx-sub">Число ботов ({botCount})</span>
@@ -497,6 +604,8 @@ export function App() {
   if (lobby && !view) {
     const isHost = mySeatId === lobby.hostSeatId;
     const shareUrl = `${window.location.origin}/?room=${lobby.roomId}${inviteCode ? `&invite=${inviteCode}` : ''}`;
+    const lobbyMaxTurns = lobby.maxTurns ?? MAX_TURNS;
+    const firstHalfEnd = Math.ceil(lobbyMaxTurns / 2);
     return (
       <div className="lobby-screen">
         <div className="lobby-card">
@@ -506,7 +615,7 @@ export function App() {
           </div>
 
           <div className="card-item" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <div className="ctx-sub">Приглашение: <strong>{inviteCode ?? '—'}</strong> · Зерно: <strong>{lobby.seed}</strong></div>
+            <div className="ctx-sub">Приглашение: <strong>{inviteCode ?? '—'}</strong> · Зерно: <strong>{lobby.seed}</strong> · Ходов: <strong>{lobbyMaxTurns}</strong></div>
             <button
               className="btn btn-xs gold"
               onClick={() => {
@@ -566,7 +675,21 @@ export function App() {
                 </select>
               </label>
               <label className="ctx-sub">
-                Ход 1–20 (с):
+                Ходов:
+                <select
+                  className="select"
+                  style={{ marginLeft: 6 }}
+                  value={lobbyMaxTurns}
+                  onChange={(e) => wsRef.current?.send({ kind: 'LOBBY_CONFIG', maxTurns: Number(e.target.value) })}
+                >
+                  <option value={60}>60 (быстрая)</option>
+                  <option value={90}>90 (средняя)</option>
+                  <option value={120}>120 (классическая)</option>
+                  <option value={200}>200 (марафон)</option>
+                </select>
+              </label>
+              <label className="ctx-sub">
+                Ход 1–{firstHalfEnd} (с):
                 <input
                   className="input"
                   style={{ width: 68, marginLeft: 6 }}
@@ -675,7 +798,7 @@ export function App() {
       )}
 
       <div className="hud-layer">
-        {/* TOP-LEFT: Nation, Economy & Research pill */}
+        {/* TOP-LEFT: Nation, Economy, Golden Age & Research pill */}
         <div className="hud-top-left">
           <div className="hud-panel hud-resource-bar">
             <button className="hud-nation-btn" onClick={() => setModal('empire')} title="Обзор державы">
@@ -701,6 +824,20 @@ export function App() {
             <button className="hud-stat tabular" onClick={() => setModal('empire')} title="Счастье">
               {view.self.happiness >= 0 ? '☺' : '☹'} {view.self.happiness >= 0 ? `+${view.self.happiness}` : view.self.happiness}
             </button>
+            <div className="hud-sep" />
+            <button
+              className={`hud-stat tabular golden-age-pill ${view.self.goldenAgeTurns > 0 ? 'active' : ''}`}
+              onClick={() => setModal('empire')}
+              title={
+                view.self.goldenAgeTurns > 0
+                  ? `Золотой век! +20% пр. и культ., +1 зол. с золотых клеток (осталось ${view.self.goldenAgeTurns} х.)`
+                  : `Очки Золотого века: ${Math.floor(view.self.goldenAgePoints)}/${view.self.goldenAgeNeeded}`
+              }
+            >
+              {view.self.goldenAgeTurns > 0
+                ? `✦ ЗВ: ${view.self.goldenAgeTurns}х`
+                : `✦ ${Math.floor(view.self.goldenAgePoints)}/${view.self.goldenAgeNeeded}`}
+            </button>
           </div>
 
           <button className="hud-panel hud-research-pill" onClick={() => setModal('tech')} title="Выбрать технологию">
@@ -724,14 +861,20 @@ export function App() {
             🤝
             {pendingDealsCount > 0 && <span className="hud-badge">{pendingDealsCount}</span>}
           </button>
+          <button className={`hud-nav-btn ${modal === 'help' ? 'active' : ''}`} onClick={() => setModal('help')} title="Цивилопедия и клавиши">?</button>
           <button className={`hud-nav-btn ${modal === 'settings' ? 'active' : ''}`} onClick={() => setModal('settings')} title="Настройки">⚙</button>
         </div>
 
-        {/* RIGHT-EDGE: Compact urgent alerts (up to 3) */}
+        {/* RIGHT-EDGE: Compact urgent alerts */}
         <div className="hud-alerts">
           {!view.self.course && (
             <button className="alert-pill" onClick={() => setModal('policy')}>
               ⚑ Выбрать курс
+            </button>
+          )}
+          {view.self.promotionsReadyCount > 0 && (
+            <button className="alert-pill gold" onClick={jumpToPromotableUnit}>
+              ▲ Повышение ({view.self.promotionsReadyCount})
             </button>
           )}
           {canBuyPolicy && view.self.course && (
@@ -755,7 +898,16 @@ export function App() {
                   {UNIT_TYPES[selectedUnit.type as keyof typeof UNIT_TYPES]?.symbol ?? '⚔'}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="ctx-title">{selectedUnit.displayName}</div>
+                  <div className="ctx-title" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span>{selectedUnit.displayName}</span>
+                    {selectedUnit.fortified && (
+                      <span className="status-badge">
+                        ⛨ +{selectedUnit.fortifiedTurns >= 2 ? 40 : 20}%
+                      </span>
+                    )}
+                    {selectedUnit.autoExplore && <span className="status-badge info">Авторазв.</span>}
+                    {selectedUnit.promotionsReady > 0 && <span className="status-badge gold">▲ Повыш.</span>}
+                  </div>
                   <div className="hp-bar" style={{ margin: '3px 0' }}>
                     <div
                       className={selectedUnit.hp < 35 ? 'low' : selectedUnit.hp < 65 ? 'mid' : ''}
@@ -765,35 +917,109 @@ export function App() {
                   <div className="ctx-sub tabular">
                     {selectedUnit.hp}/100 HP · ⚔ {selectedUnit.ranged > 0 ? `${selectedUnit.melee}/${selectedUnit.ranged}` : selectedUnit.melee} · 👣 {selectedUnit.moves}/{selectedUnit.maxMoves}
                   </div>
+                  {!selectedUnit.civilian && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3 }}>
+                      <div className="xp-bar" style={{ flex: 1 }}>
+                        <div
+                          style={{
+                            width: `${selectedUnit.nextPromoXp > 0 ? Math.min(100, Math.round((selectedUnit.xp / selectedUnit.nextPromoXp) * 100)) : 100}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="ctx-sub tabular" style={{ fontSize: 11 }}>
+                        {selectedUnit.nextPromoXp > 0 ? `${selectedUnit.xp}/${selectedUnit.nextPromoXp} XP` : `${selectedUnit.xp} XP`}
+                      </span>
+                    </div>
+                  )}
+                  {selectedUnit.promotions.length > 0 && (
+                    <div className="ctx-sub" style={{ fontSize: 11, color: 'var(--gold-bright)', marginTop: 2 }}>
+                      {selectedUnit.promotions.map((p) => PROMOTIONS[p as PromotionId]?.name ?? p).join(' · ')}
+                    </div>
+                  )}
                 </div>
               </div>
+              {selectedUnit.owner === view.mySeatId && selectedUnit.promotionsReady > 0 && (
+                <div className="promo-row">
+                  {(['assault', 'entrench', 'instant_heal'] as PromotionId[]).map((pid) => {
+                    const promo = PROMOTIONS[pid];
+                    return (
+                      <button
+                        key={pid}
+                        className="btn btn-xs gold"
+                        title={promo.description}
+                        onClick={() => {
+                          sfx.promote();
+                          sendCommand({
+                            type: 'PROMOTE',
+                            unit: selectedUnit.id,
+                            revision: selectedUnit.revision,
+                            promotion: pid,
+                          } as Omit<Command, 'id' | 'turn'>);
+                        }}
+                      >
+                        ▲ {promo.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {selectedUnit.owner === view.mySeatId && (
                 <div className="ctx-actions">
                   {selectedUnit.type === 'settler' && (
                     <button
                       className="btn btn-xs primary"
+                      title="Горячая клавиша: B"
                       onClick={() => {
                         sfx.found();
                         sendCommand({ type: 'FOUND', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
                       }}
                     >
-                      ⚑ Основать
+                      ⚑ Основать [B]
+                    </button>
+                  )}
+                  {!selectedUnit.civilian && (
+                    <button
+                      className={`btn btn-xs ${selectedUnit.fortified ? 'gold' : ''}`}
+                      title="Укрепить для обороны и лечения (F)"
+                      onClick={() => {
+                        sfx.fortify();
+                        sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+                      }}
+                    >
+                      ⛨ Укрепить [F]
                     </button>
                   )}
                   <button
+                    className={`btn btn-xs ${selectedUnit.autoExplore ? 'gold' : ''}`}
+                    title="Автоматическая разведка (E)"
+                    onClick={() => {
+                      sfx.click();
+                      sendCommand({
+                        type: 'AUTO_EXPLORE',
+                        unit: selectedUnit.id,
+                        revision: selectedUnit.revision,
+                        enabled: !selectedUnit.autoExplore,
+                      } as Omit<Command, 'id' | 'turn'>);
+                    }}
+                  >
+                    🧭 {selectedUnit.autoExplore ? 'Стоп [E]' : 'Авторазв. [E]'}
+                  </button>
+                  <button
                     className="btn btn-xs"
                     disabled={selectedUnit.moves <= 0}
+                    title="Пропустить ход (S)"
                     onClick={() => {
                       sfx.click();
                       sendCommand({ type: 'SKIP', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
                     }}
                   >
-                    ⏭ Пропустить
+                    ⏭ [S]
                   </button>
                   {unitUpgradeOpts.map((ut) => (
                     <button
                       key={ut}
                       className="btn btn-xs gold"
+                      title="Улучшить отряд (U)"
                       onClick={() => {
                         sfx.coin();
                         sendCommand({
@@ -804,11 +1030,32 @@ export function App() {
                         } as Omit<Command, 'id' | 'turn'>);
                       }}
                     >
-                      ↑ {UNIT_TYPES[ut].name}
+                      ↑ {UNIT_TYPES[ut].name} [U]
                     </button>
                   ))}
-                  <button className="btn btn-xs" onClick={cycleFreeUnit}>
-                    » Отряд ({view.self.freeUnitsCount})
+                  {disbandConfirmId === selectedUnit.id ? (
+                    <button
+                      className="btn btn-xs danger"
+                      onClick={() => {
+                        sfx.click();
+                        sendCommand({ type: 'DISBAND', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+                        setDisbandConfirmId(null);
+                        setSelectedUnitId(null);
+                      }}
+                    >
+                      Точно распустить?
+                    </button>
+                  ) : (
+                    <button
+                      className="btn btn-xs"
+                      title="Распустить отряд"
+                      onClick={() => setDisbandConfirmId(selectedUnit.id)}
+                    >
+                      ✕
+                    </button>
+                  )}
+                  <button className="btn btn-xs" onClick={cycleFreeUnit} title="Следующий свободный отряд (Tab)">
+                    » ({view.self.freeUnitsCount})
                   </button>
                 </div>
               )}
@@ -832,7 +1079,7 @@ export function App() {
                 </div>
               </div>
               <div className="ctx-actions">
-                <button className="btn btn-xs gold" onClick={() => setModal('city')}>Постройки</button>
+                <button className="btn btn-xs gold" onClick={() => setModal('city')}>Постройки / Купить</button>
                 <select
                   className="select"
                   style={{ fontSize: 12, padding: '2px 6px' }}
@@ -878,9 +1125,13 @@ export function App() {
                 <div className="ctx-title">
                   {TERRAINS[selectedTileObj.terrain as TerrainId]?.name}
                   {selectedTileObj.resource ? ` · ${RESOURCES[selectedTileObj.resource as ResourceId]?.name}` : ''}
+                  {selectedTileObj.ruins ? ' · ⚱ Руины' : ''}
                 </div>
                 <div className="ctx-sub tabular">
                   Еда {TERRAINS[selectedTileObj.terrain as TerrainId]?.food} · Пр. {TERRAINS[selectedTileObj.terrain as TerrainId]?.production} · Зол. {TERRAINS[selectedTileObj.terrain as TerrainId]?.gold}
+                  {(TERRAINS[selectedTileObj.terrain as TerrainId]?.defenseBonus ?? 0) > 0
+                    ? ` · Защ. +${Math.round((TERRAINS[selectedTileObj.terrain as TerrainId]?.defenseBonus ?? 0) * 100)}%`
+                    : ''}
                   {selectedTileObj.improvement ? ` · ${IMPROVEMENTS[selectedTileObj.improvement as keyof typeof IMPROVEMENTS]?.name}` : ''}
                   {selectedTileObj.road ? ' · Дорога' : ''}
                 </div>
@@ -896,7 +1147,7 @@ export function App() {
                           sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'improvement' } as Omit<Command, 'id' | 'turn'>);
                         }}
                       >
-                        Улучшить ({(view.self.policies.citizenship ?? 0) >= 2 ? 8 : 10} зол.)
+                        Улучшить ({(view.self.policies.citizenship ?? 0) >= 2 ? DISCOUNTED_IMPROVEMENT_COST : IMPROVEMENT_COST} зол.)
                       </button>
                     )}
                     {!selectedTileObj.road && TERRAINS[selectedTileObj.terrain as TerrainId]?.passableLand && (
@@ -907,7 +1158,7 @@ export function App() {
                           sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'road' } as Omit<Command, 'id' | 'turn'>);
                         }}
                       >
-                        Дорога ({view.self.nation === 'rome' ? 2 : 4} зол.)
+                        Дорога ({view.self.nation === 'rome' ? ROME_ROAD_COST : ROAD_COST} зол.)
                       </button>
                     )}
                   </>
@@ -921,7 +1172,7 @@ export function App() {
                       sendCommand({ type: 'BUY_TILE', city: nearCity.id, to: [selectedTileObj.q, selectedTileObj.r] } as Omit<Command, 'id' | 'turn'>);
                     }}
                   >
-                    Купить клетку (8 зол.)
+                    Купить клетку ({BUY_TILE_COST} зол.)
                   </button>
                 )}
               </div>
@@ -934,7 +1185,22 @@ export function App() {
 
           {forecast && (
             <div className="hud-panel hud-forecast-card">
-              <div className="ctx-sub">{forecast.terrainLabel}{forecast.riverPenalty ? ' · Река' : ''}{forecast.garrisonBonus ? ' · Гарнизон' : ''}</div>
+              <div className="ctx-sub">
+                {forecast.terrainLabel}
+                {forecast.terrainBonusPct > 0 ? ` +${forecast.terrainBonusPct}%` : ''}
+                {forecast.riverPenalty ? ' · Река +20%' : ''}
+                {forecast.garrisonBonus ? ' · Гарнизон +20%' : ''}
+              </div>
+              {(forecast.flankingBonusPct > 0 || forecast.fortifyBonusPct > 0 || forecast.attackerPromoPct > 0 || forecast.defenderPromoPct > 0) && (
+                <div className="ctx-sub" style={{ fontSize: 11, color: 'var(--gold-bright)' }}>
+                  {[
+                    forecast.flankingBonusPct > 0 ? `Фланг +${forecast.flankingBonusPct}%` : '',
+                    forecast.attackerPromoPct > 0 ? `Ат. повыш. +${forecast.attackerPromoPct}%` : '',
+                    forecast.fortifyBonusPct > 0 ? `Укрепл. +${forecast.fortifyBonusPct}%` : '',
+                    forecast.defenderPromoPct > 0 ? `Защ. повыш. +${forecast.defenderPromoPct}%` : '',
+                  ].filter(Boolean).join(' · ')}
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
                 <span>{forecast.targetName}</span>
                 <span style={{ color: '#f08a84' }} className="tabular">−{forecast.attackerDamage}</span>
@@ -948,40 +1214,90 @@ export function App() {
           )}
         </div>
 
-        {/* BOTTOM-RIGHT: Turn, Timer, Ready & Minimap */}
-        <div className="hud-panel hud-bottom-right">
-          <div className="br-top tabular">
-            <strong>Ход {view.turn}/{view.maxTurns}</strong>
-            <span className={`br-timer ${remSec <= 15 ? 'warn' : ''}`}>
-              {view.paused ? 'ПАУЗА' : `◷ ${mm}:${ss}`}
-            </span>
-          </div>
-          <div className="br-mid">
-            <span className="ctx-sub tabular">👥 {readyCount}/{aliveCount}</span>
-            <button
-              className={`br-ready-btn ${view.self.ready ? 'active' : ''}`}
-              disabled={view.phase !== 'active' || !view.self.alive}
-              onClick={() => {
-                sfx.click();
-                sendCommand({ type: 'READY', value: !view.self.ready } as Omit<Command, 'id' | 'turn'>);
-              }}
-            >
-              {view.self.ready ? 'Ожидание' : 'Готов'}
-            </button>
-          </div>
-          <div className="br-map-row">
-            <Minimap
-              view={view}
-              camera={camera}
-              viewportW={viewportSize.w}
-              viewportH={viewportSize.h}
-              onJump={(x, y) => setCamera((c) => ({ ...c, x, y }))}
-            />
-            <div className="br-map-tools">
-              <button className="br-tool-btn" title="Приблизить" onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(2.1, c.zoom * 1.2) }))}>+</button>
-              <button className="br-tool-btn" title="Отдалить" onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.45, c.zoom / 1.2) }))}>−</button>
-              <button className={`br-tool-btn ${layers.resources ? 'active' : ''}`} title="Ресурсы" onClick={() => setLayers((l) => ({ ...l, resources: !l.resources }))}>◆</button>
-              <button className={`br-tool-btn ${layers.yields ? 'active' : ''}`} title="Доходы" onClick={() => setLayers((l) => ({ ...l, yields: !l.yields }))}>≡</button>
+        {/* BOTTOM-RIGHT: Hover Tooltip + Smart Action + Turn, Year, Timer, Ready & Minimap */}
+        <div className="hud-br-stack">
+          {hoveredTileObj && hoveredTileObj.terrain && hoveredTileObj.state !== 'hidden' && (
+            <div className="hud-panel tile-tooltip">
+              <div style={{ fontWeight: 700, fontSize: 12 }}>
+                {TERRAINS[hoveredTileObj.terrain as TerrainId]?.name}
+                {hoveredTileObj.resource ? ` · ${RESOURCES[hoveredTileObj.resource as ResourceId]?.name}` : ''}
+                {hoveredTileObj.ruins ? ' · ⚱ Древние руины' : ''}
+              </div>
+              <div className="ctx-sub tabular" style={{ fontSize: 11 }}>
+                Еда {TERRAINS[hoveredTileObj.terrain as TerrainId]?.food} · Пр. {TERRAINS[hoveredTileObj.terrain as TerrainId]?.production} · Зол. {TERRAINS[hoveredTileObj.terrain as TerrainId]?.gold}
+                {(TERRAINS[hoveredTileObj.terrain as TerrainId]?.defenseBonus ?? 0) > 0
+                  ? ` · Защ. +${Math.round((TERRAINS[hoveredTileObj.terrain as TerrainId]?.defenseBonus ?? 0) * 100)}%`
+                  : ''}
+                {hoveredTileObj.rivers?.length ? ' · Река' : ''}
+                {hoveredTileObj.improvement ? ` · ${IMPROVEMENTS[hoveredTileObj.improvement as keyof typeof IMPROVEMENTS]?.name}` : ''}
+                {hoveredTileObj.road ? ' · Дорога' : ''}
+              </div>
+            </div>
+          )}
+
+          {view.phase === 'active' && view.self.alive && !view.self.ready && (
+            !view.self.course ? (
+              <button className="hud-panel smart-action-btn" onClick={() => setModal('policy')}>
+                ⚑ Выбрать курс
+              </button>
+            ) : !view.self.currentTech ? (
+              <button className="hud-panel smart-action-btn" onClick={() => setModal('tech')}>
+                🧪 Выбрать науку
+              </button>
+            ) : view.self.promotionsReadyCount > 0 ? (
+              <button className="hud-panel smart-action-btn gold" onClick={jumpToPromotableUnit}>
+                ▲ Повышение отряда ({view.self.promotionsReadyCount})
+              </button>
+            ) : canBuyPolicy ? (
+              <button className="hud-panel smart-action-btn gold" onClick={() => setModal('policy')}>
+                🏛 Выбрать черту
+              </button>
+            ) : view.self.freeUnitsCount > 0 ? (
+              <button className="hud-panel smart-action-btn" onClick={cycleFreeUnit}>
+                » Свободный отряд ({view.self.freeUnitsCount})
+              </button>
+            ) : null
+          )}
+
+          <div className="hud-panel hud-bottom-right">
+            <div className="br-top tabular">
+              <span>
+                <strong>Ход {view.turn}/{view.maxTurns}</strong>
+                <span className="ctx-sub" style={{ fontSize: 11, marginLeft: 5 }}>
+                  {formatGameYear(view.turn, view.maxTurns)}
+                </span>
+              </span>
+              <span className={`br-timer ${remSec <= 15 ? 'warn' : ''}`}>
+                {view.paused ? 'ПАУЗА' : `◷ ${mm}:${ss}`}
+              </span>
+            </div>
+            <div className="br-mid">
+              <span className="ctx-sub tabular">👥 {readyCount}/{aliveCount}</span>
+              <button
+                className={`br-ready-btn ${view.self.ready ? 'active' : ''}`}
+                disabled={view.phase !== 'active' || !view.self.alive}
+                onClick={() => {
+                  sfx.click();
+                  sendCommand({ type: 'READY', value: !view.self.ready } as Omit<Command, 'id' | 'turn'>);
+                }}
+              >
+                {view.self.ready ? 'Ожидание' : 'Готов'}
+              </button>
+            </div>
+            <div className="br-map-row">
+              <Minimap
+                view={view}
+                camera={camera}
+                viewportW={viewportSize.w}
+                viewportH={viewportSize.h}
+                onJump={(x, y) => setCamera((c) => ({ ...c, x, y }))}
+              />
+              <div className="br-map-tools">
+                <button className="br-tool-btn" title="Приблизить" onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(2.1, c.zoom * 1.2) }))}>+</button>
+                <button className="br-tool-btn" title="Отдалить" onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.45, c.zoom / 1.2) }))}>−</button>
+                <button className={`br-tool-btn ${layers.resources ? 'active' : ''}`} title="Ресурсы" onClick={() => setLayers((l) => ({ ...l, resources: !l.resources }))}>◆</button>
+                <button className={`br-tool-btn ${layers.yields ? 'active' : ''}`} title="Доходы" onClick={() => setLayers((l) => ({ ...l, yields: !l.yields }))}>≡</button>
+              </div>
             </div>
           </div>
         </div>

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { getBotPersona, planBotAction, type BotPersona } from '@veka/bots';
-import { NATIONS, RULES_VERSION, type NationId } from '@veka/content';
+import { MAX_TURNS, NATIONS, RULES_VERSION, type NationId } from '@veka/content';
 import type {
   ClientWsMessage,
   Command,
@@ -34,6 +34,7 @@ interface RoomInternal {
   hostSeatId: string;
   seed: string;
   maxSeats: number;
+  maxTurns: number;
   desiredBots: number;
   firstHalfSec: number;
   secondHalfSec: number;
@@ -99,6 +100,7 @@ export class RoomManager {
           hostSeatId: lobby.hostSeatId,
           seed: lobby.seed,
           maxSeats: lobby.maxSeats,
+          maxTurns: lobby.maxTurns ?? MAX_TURNS,
           desiredBots: lobby.seats.filter((s) => s.controller === 'bot').length,
           firstHalfSec: lobby.firstHalfSec,
           secondHalfSec: lobby.secondHalfSec,
@@ -136,6 +138,7 @@ export class RoomManager {
       hostSeatId: room.hostSeatId,
       seed: room.seed,
       maxSeats: room.maxSeats,
+      maxTurns: room.maxTurns,
       firstHalfSec: room.firstHalfSec,
       secondHalfSec: room.secondHalfSec,
       seats: room.lobbySeats.map((s) => ({ ...s })),
@@ -163,6 +166,7 @@ export class RoomManager {
     displayName?: string;
     nation?: NationId;
     maxSeats?: number;
+    maxTurns?: number;
     botCount?: number;
     firstHalfSec?: number;
     secondHalfSec?: number;
@@ -172,9 +176,10 @@ export class RoomManager {
     const roomId = makeCode(6);
     const inviteCode = makeCode(8);
     const seed = opts.seed?.trim() || makeCode(8);
-    const firstHalfSec = Math.max(15, Math.min(300, opts.firstHalfSec ?? 60));
-    const secondHalfSec = Math.max(15, Math.min(300, opts.secondHalfSec ?? 120));
+    const firstHalfSec = Math.max(15, Math.min(300, opts.firstHalfSec ?? 45));
+    const secondHalfSec = Math.max(15, Math.min(300, opts.secondHalfSec ?? 90));
     const maxSeats = Math.max(2, Math.min(8, opts.maxSeats ?? 4));
+    const maxTurns = Math.max(40, Math.min(250, opts.maxTurns ?? MAX_TURNS));
     const chosenNation: NationId =
       opts.nation && NATIONS.some((n) => n.id === opts.nation) ? opts.nation : 'rome';
 
@@ -199,6 +204,7 @@ export class RoomManager {
       hostSeatId,
       seed,
       maxSeats,
+      maxTurns,
       desiredBots,
       firstHalfSec,
       secondHalfSec,
@@ -499,6 +505,7 @@ export class RoomManager {
         if (room.state || seatId !== room.hostSeatId) return;
         if (msg.firstHalfSec !== undefined) room.firstHalfSec = msg.firstHalfSec;
         if (msg.secondHalfSec !== undefined) room.secondHalfSec = msg.secondHalfSec;
+        if (msg.maxTurns !== undefined) room.maxTurns = msg.maxTurns;
         if (msg.seed !== undefined) room.seed = msg.seed.trim() || room.seed;
         if (msg.botCount !== undefined) {
           room.desiredBots = Math.max(0, Math.min(7, msg.botCount));
@@ -539,6 +546,7 @@ export class RoomManager {
       {
         id: room.id,
         seats,
+        maxTurns: room.maxTurns,
         firstHalfSec: room.firstHalfSec,
         secondHalfSec: room.secondHalfSec,
         hostSeatId: room.hostSeatId,

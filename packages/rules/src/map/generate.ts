@@ -309,6 +309,22 @@ export function generateMap(
       }
     }
 
+    // Scatter Ancient Ruins away from starting capitals (Civ-style exploration rewards)
+    const ruinsCandidates = Object.values(tiles).filter((t) => {
+      if (!TERRAINS[t.terrain].passableLand || t.resource) return false;
+      return bestStarts.every((s) => hexDist(s, [t.q, t.r]) >= 3);
+    });
+    const targetRuins = Math.min(ruinsCandidates.length, Math.max(6, playerCount * 4));
+    let placedRuins = 0;
+    for (let attempt = 0; attempt < ruinsCandidates.length * 2 && placedRuins < targetRuins; attempt++) {
+      const c = ruinsCandidates[Math.floor(rng() * ruinsCandidates.length)]!;
+      if (c.ruins) continue;
+      const tooClose = Object.values(tiles).some((o) => o.ruins && hexDist([o.q, o.r], [c.q, c.r]) < 3);
+      if (tooClose) continue;
+      c.ruins = true;
+      placedRuins++;
+    }
+
     return { width, height, subSeed, tiles, starts: bestStarts };
   }
 

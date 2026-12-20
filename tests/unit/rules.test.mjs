@@ -210,3 +210,194 @@ test('40-turn bot simulation runs cleanly to ended state', () => {
   assert.ok(s.result && s.result.winners.length >= 1);
   assert.ok(s.result.scores.length === 2);
 });
+
+test('120-turn default pacing and formatGameYear bounds', async () => {
+  const { MAX_TURNS, formatGameYear } = await import('../../packages/content/dist/index.js');
+  assert.equal(MAX_TURNS, 120);
+  assert.equal(formatGameYear(1, 120), '4000 до н.э.');
+  assert.equal(formatGameYear(120, 120), '2050 н.э.');
+
+  const s = createMatch(
+    {
+      id: 'm-120',
+      seats: [
+        { id: 's1', displayName: 'One', nation: 'rome', controller: 'human' },
+        { id: 's2', displayName: 'Two', nation: 'persia', controller: 'bot' },
+      ],
+      startTimeMs: 1000,
+    },
+    'seed-120-test',
+  );
+  assert.equal(s.maxTurns, 120);
+  const ruinsCount = Object.values(s.tiles).filter((t) => t.ruins).length;
+  assert.ok(ruinsCount >= 6, `Expected at least 6 ancient ruins, got ${ruinsCount}`);
+});
+
+test('ancient ruins reward clears flag and grants bonus', () => {
+  const s0 = createMatchFromContestFixture({
+    ...contestFixture,
+    units: [
+      { id: 'A', owner: 'A', q: 0, r: 0, moves: 2, revision: 0, type: 'warrior' },
+      { id: 'B', owner: 'B', q: 4, r: 0, moves: 2, revision: 0, type: 'warrior' },
+    ],
+  });
+  s0.tiles['1,0'].ruins = true;
+  const goldBefore = s0.seats.A.gold;
+  const cultureBefore = s0.seats.A.cultureStored;
+  const sciBefore = s0.seats.A.scienceStored;
+  const xpBefore = s0.units.A.xp;
+
+  const r = applyCommand(s0, 'A', { id: 'ruin-move', turn: 1, type: 'MOVE', unit: 'A', revision: 0, to: [1, 0] }, contestFixture.nowMs);
+  assert.equal(r.receipt.ok, true);
+  assert.equal(Boolean(r.state.tiles['1,0'].ruins), false, 'Ruins flag must be cleared');
+  const gotBonus =
+    r.state.seats.A.gold > goldBefore ||
+    r.state.seats.A.cultureStored > cultureBefore ||
+    r.state.seats.A.scienceStored > sciBefore ||
+    r.state.units.A.xp > xpBefore ||
+    Object.values(r.state.cities).some((c) => c.owner === 'A' && c.population > 1);
+  assert.ok(gotBonus, 'Expected one of the Ancient Ruins rewards to apply');
+  assert.ok(r.events.some((e) => e.text.toLowerCase().includes('руин')));
+});
+
+test('fortify defense bonus (+20% / +40%), healing, and flanking (+10%/ally)', async () => {
+  const { computeCombatForecast } = await import('../../packages/rules/dist/index.js');
+  const s0 = createMatchFromContestFixture({
+    ...contestFixture,
+    units: [
+      { id: 'A1', owner: 'A', q: 0, r: 0, moves: 2, revision: 0, type: 'warrior' },
+      { id: 'A2', owner: 'A', q: 1, r: -1, moves: 2, revision: 0, type: 'warrior' },
+      { id: 'B', owner: 'B', q: 1, r: 0, moves: 2, revision: 0, type: 'warrior' },
+    ],
+  });
+  s0.seats.B.nation = 'rome';
+  s0.relations['A|B'] = { status: 'war', truceUntilTurn: 0, openBordersUntilTurn: 0, nonAggressionUntilTurn: 0 };
+
+  // Flanking: A2 adjacent to B gives A1 +10%
+  const fFlank = computeCombatForecast(s0, s0.units.A1, 'unit', 'B', contestFixture.nowMs);
+  assert.equal(fFlank.flankingBonusPct, 10);
+
+  // Fortify B -> turn 1 gives +20%
+  const rFort = applyCommand(s0, 'B', { id: 'fort-b', turn: 1, type: 'FORTIFY', unit: 'B', revision: 0 }, contestFixture.nowMs);
+  assert.equal(rFort.receipt.ok, true);
+  assert.equal(rFort.state.units.B.fortified, true);
+  assert.equal(rFort.state.units.B.fortifiedTurns, 1);
+  const f1 = computeCombatForecast(rFort.state, rFort.state.units.A1, 'unit', 'B', contestFixture.nowMs);
+  assert.equal(f1.fortifyBonusPct, 20);
+
+  // Damage B and close turn -> fortifiedTurns becomes 2 (+40%) and B heals
+  rFort.state.units.B.hp = 50;
+  const closed = closeTurn(rFort.state, contestFixture.nowMs + 5000);
+  assert.equal(closed.state.units.B.fortifiedTurns, 2);
+  assert.ok(closed.state.units.B.hp > 50, 'Fortified unit should heal on turn close');
+  const f2 = computeCombatForecast(closed.state, closed.state.units.A1, 'unit', 'B', contestFixture.nowMs + 5000);
+  assert.equal(f2.fortifyBonusPct, 40);
+});
+
+test('XP gain, promotion claim (assault/entrench/instant_heal), and ZoC stop', async () => {
+  const { computeCombatForecast, isZoCMove } = await import('../../packages/rules/dist/index.js');
+  const s0 = createMatchFromContestFixture({
+    ...contestFixture,
+    units: [
+      { id: 'A', owner: 'A', q: 0, r: 0, moves: 2, revision: 0, type: 'warrior' },
+      { id: 'B', owner: 'B', q: 1, r: 0, moves: 2, revision: 0, type: 'warrior' },
+    ],
+  });
+  s0.seats.B.nation = 'rome';
+  s0.relations['A|B'] = { status: 'war', truceUntilTurn: 0, openBordersUntilTurn: 0, nonAggressionUntilTurn: 0 };
+
+  // ZoC check: moving from (0,0) to (0,1) while both adjacent to enemy (1,0)
+  assert.equal(isZoCMove(s0, s0.units.A, [0, 0], [0, 1]), true);
+
+  // Attack grants XP (>=5), simulate enough XP for promotion
+  const rAtk = applyCommand(s0, 'A', {
+    id: 'atk-xp', turn: 1, type: 'ATTACK', unit: 'A', revision: 0,
+    targetKind: 'unit', targetId: 'B', targetRevision: 0,
+  }, contestFixture.nowMs);
+  assert.equal(rAtk.receipt.ok, true);
+  assert.ok(rAtk.state.units.A.xp >= 5);
+
+  // Force next promotion threshold and claim 'assault'
+  rAtk.state.units.A.xp = 10;
+  rAtk.state.units.A.promotionsReady = 1;
+  const rPromo = applyCommand(rAtk.state, 'A', {
+    id: 'promo-a', turn: 1, type: 'PROMOTE', unit: 'A', revision: rAtk.state.units.A.revision, promotion: 'assault',
+  }, contestFixture.nowMs + 100);
+  assert.equal(rPromo.receipt.ok, true);
+  assert.equal(rPromo.state.units.A.promotionsReady, 0);
+  assert.ok(rPromo.state.units.A.promotions.includes('assault'));
+  const fPromo = computeCombatForecast(rPromo.state, rPromo.state.units.A, 'unit', 'B', contestFixture.nowMs + 6000);
+  assert.equal(fPromo.attackerPromoPct, 15);
+});
+
+test('Golden Age triggers from excess happiness and boosts city yields', async () => {
+  const { computeCityYields } = await import('../../packages/rules/dist/index.js');
+  const s0 = createMatch(
+    {
+      id: 'ga-test',
+      seats: [
+        { id: 's1', displayName: 'One', nation: 'persia', controller: 'human' },
+        { id: 's2', displayName: 'Two', nation: 'rome', controller: 'bot' },
+      ],
+      startTimeMs: 1000,
+    },
+    'ga-seed-99',
+  );
+  const cityId = Object.keys(s0.cities).find((id) => s0.cities[id].owner === 's1');
+  const baseYields = computeCityYields(s0, s0.cities[cityId]);
+
+  // Direct +20% boost check on identical population
+  const withGa = structuredClone(s0);
+  withGa.seats.s1.goldenAgeTurns = 10;
+  const boostedYields = computeCityYields(withGa, withGa.cities[cityId]);
+  assert.ok(boostedYields.production > baseYields.production, 'Golden Age should boost production by +20%');
+  assert.ok(boostedYields.culture > baseYields.culture, 'Golden Age should boost culture by +20%');
+
+  // Trigger check on closeTurn (Persia gets 14 turns)
+  s0.seats.s1.goldenAgePoints = s0.seats.s1.goldenAgeNeeded - 1;
+  const closed = closeTurn(s0, 5000);
+  assert.equal(closed.state.seats.s1.goldenAgeTurns, 14, 'Persia Golden Age should last 14 turns');
+});
+
+test('MOVE_PATH multi-step movement and BUY_ORDER instant gold purchase', () => {
+  const s0 = createMatch(
+    {
+      id: 'path-buy-test',
+      seats: [
+        { id: 's1', displayName: 'One', nation: 'rome', controller: 'human' },
+        { id: 's2', displayName: 'Two', nation: 'greece', controller: 'bot' },
+      ],
+      startTimeMs: 1000,
+    },
+    'path-buy-seed',
+  );
+  const warrior = Object.values(s0.units).find((u) => u.owner === 's1' && u.type === 'warrior');
+  // Find a reachable passable tile 2 hexes away
+  const goalTile = Object.values(s0.tiles).find(
+    (t) =>
+      hexDist([warrior.q, warrior.r], [t.q, t.r]) === 2 &&
+      ['grassland', 'plains'].includes(t.terrain) &&
+      !Object.values(s0.units).some((u) => u.q === t.q && u.r === t.r),
+  );
+  if (goalTile) {
+    const rPath = applyCommand(s0, 's1', {
+      id: 'mp-1', turn: 1, type: 'MOVE_PATH', unit: warrior.id, revision: warrior.revision, to: [goalTile.q, goalTile.r],
+    }, 2000);
+    assert.equal(rPath.receipt.ok, true);
+    assert.ok(
+      rPath.state.units[warrior.id].q !== warrior.q || rPath.state.units[warrior.id].r !== warrior.r,
+      'Unit should advance along path',
+    );
+  }
+
+  // BUY_ORDER: give enough gold and buy a granary instantly
+  const city = Object.values(s0.cities).find((c) => c.owner === 's1');
+  s0.seats.s1.gold = 500;
+  const rBuy = applyCommand(s0, 's1', {
+    id: 'buy-1', turn: 1, type: 'BUY_ORDER', city: city.id, order: { kind: 'building', refId: 'granary' },
+  }, 2500);
+  assert.equal(rBuy.receipt.ok, true);
+  assert.ok(rBuy.state.cities[city.id].buildings.includes('granary'));
+  assert.ok(rBuy.state.seats.s1.gold < 500);
+});
+

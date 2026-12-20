@@ -136,17 +136,37 @@ export function previewCombatForecast(
     }
   }
 
+  let flankingBonusPct = 0;
+  if (!isRanged) {
+    const allies = view.units.filter(
+      (u) => u.id !== attacker.id && u.owner === attacker.owner && !u.civilian && hexDist([u.q, u.r], [tq, tr]) === 1,
+    ).length;
+    flankingBonusPct = allies * 10;
+  }
+  const attackerPromoPct = attacker.promotions.filter((p) => p === 'assault').length * 15;
+  let fortifyBonusPct = 0;
+  let defenderPromoPct = 0;
+  if (targetKind === 'unit') {
+    const def = view.units.find((u) => u.id === targetId);
+    if (def) {
+      if (def.fortified) fortifyBonusPct = def.fortifiedTurns >= 2 ? 40 : 20;
+      defenderPromoPct = def.promotions.filter((p) => p === 'entrench').length * 15;
+    }
+  }
+
   let rawAtt = isRanged ? attStats.ranged : attStats.melee;
   if (!isRanged && attStats.attackBonus) rawAtt += attStats.attackBonus;
   if (attacker.supplyPenalty) rawAtt *= 0.75;
   if (isRanged && attStats.siege && targetKind === 'city') rawAtt *= 2;
+  const attStr = rawAtt * (1 + (flankingBonusPct + attackerPromoPct) / 100);
   let defPct = terrainBonusPct;
   if (riverPenalty) defPct += 20;
   if (garrisonBonus) defPct += 20;
+  defPct += fortifyBonusPct + defenderPromoPct;
   const defStr = defBaseStr * (1 + defPct / 100);
 
-  const attackerDamage = Math.max(8, Math.min(65, roundHalfUp((30 * rawAtt) / Math.max(1, defStr))));
-  const defenderDamage = isRanged ? 0 : Math.max(5, Math.min(50, roundHalfUp((20 * defStr) / Math.max(1, rawAtt))));
+  const attackerDamage = Math.max(8, Math.min(65, roundHalfUp((30 * attStr) / Math.max(1, defStr))));
+  const defenderDamage = isRanged ? 0 : Math.max(5, Math.min(50, roundHalfUp((20 * defStr) / Math.max(1, attStr))));
 
   const tSeat = view.seats.find((s) => s.id === targetOwner);
   let canAttack = true;
@@ -183,18 +203,108 @@ export function previewCombatForecast(
     defenderDamage,
     attackerHpAfter: Math.max(0, attacker.hp - defenderDamage),
     defenderHpAfter: targetKind === 'city' && isRanged ? Math.max(1, targetHp - attackerDamage) : Math.max(0, targetHp - attackerDamage),
-    attackerStrength: Math.round(rawAtt * 10) / 10,
+    attackerStrength: Math.round(attStr * 10) / 10,
     defenderStrength: Math.round(defStr * 10) / 10,
     terrainLabel,
     terrainBonusPct,
     riverPenalty,
     garrisonBonus,
+    flankingBonusPct,
+    fortifyBonusPct,
+    attackerPromoPct,
+    defenderPromoPct,
     ranged: isRanged,
     siegeBonus: isRanged && attStats.siege && targetKind === 'city',
     canAttack,
     cooldownLeftMs: attacker.cooldownLeftMs,
     ...(reason ? { reason } : {}),
   };
+}
+
+export interface PathStepPreview {
+  coord: Coord;
+  turnNum: number;
+}
+
+export function previewUnitPath(
+  view: PlayerView,
+  tileMap: Map<string, TileView>,
+  unit: UnitView,
+  goal: Coord,
+): PathStepPreview[] {
+  const startKey = tileKey(unit.q, unit.r);
+  const goalKey = tileKey(goal[0], goal[1]);
+  if (startKey === goalKey) return [];
+  const gt = tileMap.get(goalKey);
+  if (!gt || gt.state === 'hidden' || !gt.terrain) return [];
+
+  const seatMap = new Map(view.seats.map((s) => [s.id, s]));
+  const distMap = new Map<string, number>();
+  const prevMap = new Map<string, Coord>();
+  const open: { coord: Coord; cost: number }[] = [{ coord: [unit.q, unit.r], cost: 0 }];
+  distMap.set(startKey, 0);
+
+  let iters = 0;
+  while (open.length > 0 && iters++ < 420) {
+    open.sort((a, b) => a.cost - b.cost);
+    const cur = open.shift()!;
+    const ck = tileKey(cur.coord[0], cur.coord[1]);
+    if (ck === goalKey) break;
+    if (cur.cost > (distMap.get(ck) ?? Infinity)) continue;
+    const ft = tileMap.get(ck);
+
+    for (const [dq, dr] of HEX_DIRS) {
+      const nq = cur.coord[0] + dq;
+      const nr = cur.coord[1] + dr;
+      const nk = tileKey(nq, nr);
+      const nt = tileMap.get(nk);
+      if (!nt || nt.state === 'hidden' || !nt.terrain) continue;
+      const td = TERRAINS[nt.terrain as TerrainId];
+      if (!td) continue;
+      if (unit.naval ? !td.passableNaval : !td.passableLand) continue;
+      if (nt.city && nt.city.owner !== unit.owner) continue;
+      if (nt.ownerSeat && nt.ownerSeat !== unit.owner) {
+        const s = seatMap.get(nt.ownerSeat);
+        if (!s || (s.relation !== 'war' && s.openBordersTurns <= 0)) continue;
+      }
+      if (nk !== goalKey && view.units.some((u) => u.q === nq && u.r === nr && u.owner !== unit.owner && !u.civilian)) continue;
+
+      let stepCost = td.moveCost;
+      if (ft?.road && nt.road) stepCost = 0.5;
+      const nCost = cur.cost + stepCost;
+      if (nCost < (distMap.get(nk) ?? Infinity)) {
+        distMap.set(nk, nCost);
+        prevMap.set(nk, cur.coord);
+        open.push({ coord: [nq, nr], cost: nCost });
+      }
+    }
+  }
+
+  if (!prevMap.has(goalKey)) return [];
+  const raw: Coord[] = [];
+  let cur: Coord | undefined = goal;
+  while (cur && tileKey(cur[0], cur[1]) !== startKey && raw.length < 18) {
+    raw.push(cur);
+    cur = prevMap.get(tileKey(cur[0], cur[1]));
+  }
+  raw.reverse();
+
+  let remaining = unit.moves;
+  let turnNum = 1;
+  return raw.map((coord, i) => {
+    const prev: Coord = i === 0 ? [unit.q, unit.r] : raw[i - 1]!;
+    const ft = tileMap.get(tileKey(prev[0], prev[1]));
+    const nt = tileMap.get(tileKey(coord[0], coord[1]));
+    const td = nt?.terrain ? TERRAINS[nt.terrain as TerrainId] : undefined;
+    const stepCost = ft?.road && nt?.road ? 0.5 : td?.moveCost ?? 1;
+    if (remaining < stepCost && !(remaining >= unit.maxMoves - 0.01 && unit.maxMoves < stepCost && i === 0)) {
+      turnNum += 1;
+      remaining = Math.max(0, unit.maxMoves - stepCost);
+    } else {
+      remaining = Math.max(0, remaining - stepCost);
+    }
+    return { coord, turnNum };
+  });
 }
 
 export function hexToNumber(hex: string): number {

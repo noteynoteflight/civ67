@@ -1,15 +1,22 @@
 import {
   ATTACK_COOLDOWN_MS,
+  BORDER_CULTURE_STEP,
   BUILDING_BY_ID,
   BUY_TILE_COST,
   DEFAULT_TURN_DURATIONS,
   DISCOUNTED_IMPROVEMENT_COST,
+  GOLDEN_AGE_BASE_COST,
+  GOLDEN_AGE_DURATION,
+  GOLDEN_AGE_STEP_COST,
+  GOLD_BUY_MULTIPLIER,
   IMPROVEMENT_COST,
   MAX_QUEUE_LENGTH,
   MAX_TURNS,
   NATION_BY_ID,
   POLICY_BRANCH_BY_ID,
   PROJECT_BY_ID,
+  PROMOTIONS,
+  PROMOTION_XP_THRESHOLDS,
   ROAD_COST,
   ROME_ROAD_COST,
   RULES_VERSION,
@@ -40,9 +47,11 @@ import {
   findCityAt,
   findCivilianUnitAt,
   findCombatUnitAt,
+  findUnitPath,
   findUnitsAt,
   getCityStrength,
   getUnitMaxMoves,
+  isZoCMove,
   retreatGarrison,
 } from '../combat/combat.js';
 import {
@@ -84,7 +93,7 @@ function pushFeed(state: MatchState, kind: FeedEntryView['kind'], text: string, 
 }
 
 function getTurnDurationMs(state: MatchState, turn: number): number {
-  const sec = turn <= 20 ? state.firstHalfSec : state.secondHalfSec;
+  const sec = turn <= Math.ceil(state.maxTurns / 2) ? state.firstHalfSec : state.secondHalfSec;
   return sec * 1000;
 }
 
@@ -205,6 +214,12 @@ function createUnit(state: MatchState, ownerId: string, type: UnitTypeId, q: num
     lastAttackAt: 0,
     lastAttackTurn: 0,
     skipped: false,
+    fortified: false,
+    fortifiedTurns: 0,
+    autoExplore: false,
+    xp: 0,
+    promotionsReady: 0,
+    promotions: [],
     movedThisTurn: false,
     attackedThisTurn: false,
     embarked: false,
@@ -250,6 +265,10 @@ export function createMatch(config: MatchConfig, seed: string): MatchState {
       gold: STARTING_GOLD,
       scienceStored: 0,
       cultureStored: 0,
+      goldenAgePoints: 0,
+      goldenAgeNeeded: GOLDEN_AGE_BASE_COST,
+      goldenAgeTurns: 0,
+      goldenAgesTriggered: 0,
       currentTech: 'writing',
       techProgress: {},
       techs: [],
@@ -385,6 +404,10 @@ export function createMatchFromContestFixture(fixture: {
         gold: 30,
         scienceStored: 0,
         cultureStored: 0,
+        goldenAgePoints: 0,
+        goldenAgeNeeded: GOLDEN_AGE_BASE_COST,
+        goldenAgeTurns: 0,
+        goldenAgesTriggered: 0,
         currentTech: null,
         techProgress: {},
         techs: [],
@@ -420,6 +443,12 @@ export function createMatchFromContestFixture(fixture: {
       lastAttackAt: 0,
       lastAttackTurn: 0,
       skipped: false,
+      fortified: false,
+      fortifiedTurns: 0,
+      autoExplore: false,
+      xp: 0,
+      promotionsReady: 0,
+      promotions: [],
       movedThisTurn: false,
       attackedThisTurn: false,
       embarked: false,
@@ -579,25 +608,25 @@ function checkGreatPeople(state: MatchState, events: FeedEntryView[]): void {
           Object.values(state.cities).find((c) => c.owner === s.id);
         if (cap) {
           cap.productionByOrder['bonus:great_architect'] =
-            (cap.productionByOrder['bonus:great_architect'] ?? 0) + 12;
+            (cap.productionByOrder['bonus:great_architect'] ?? 0) + 36;
         }
-        return 'Архитектор (+12 пр. столице)';
+        return 'Архитектор (+36 пр. столице)';
       },
     },
     {
       id: 'scientist',
       qualify: (s) => s.techs.length >= 4,
       apply: (s) => {
-        s.scienceStored += 25;
-        return 'Учёный (+25 науки)';
+        s.scienceStored += 75;
+        return 'Учёный (+75 науки)';
       },
     },
     {
       id: 'poet',
       qualify: (s) => s.wondersBuilt.length >= 2,
       apply: (s) => {
-        s.cultureStored += 30;
-        return 'Поэт (+30 культуры)';
+        s.cultureStored += 90;
+        return 'Поэт (+90 культуры)';
       },
     },
     {
@@ -606,11 +635,11 @@ function checkGreatPeople(state: MatchState, events: FeedEntryView[]): void {
       apply: (s) => {
         for (const u of Object.values(state.units)) {
           if (u.owner === s.id) {
-            u.hp = Math.min(100, u.hp + 20);
+            u.hp = Math.min(100, u.hp + 25);
             u.revision += 1;
           }
         }
-        return 'Полководец (+20 HP войскам)';
+        return 'Полководец (+25 HP войскам)';
       },
     },
   ];
@@ -635,6 +664,59 @@ function checkGreatPeople(state: MatchState, events: FeedEntryView[]): void {
     const msg = gp.apply(winner);
     events.push(pushFeed(state, 'great_person', `${NATION_BY_ID[winner.nation].name} получает: ${msg}!`));
   }
+}
+
+function triggerRuins(
+  state: MatchState,
+  seat: SeatState,
+  unit: UnitState,
+  tile: MatchState['tiles'][string],
+  events: FeedEntryView[],
+): void {
+  if (!tile.ruins) return;
+  tile.ruins = false;
+  const roll = hashString(`${state.seed}:ruins:${tile.q}:${tile.r}:${seat.id}`) % 5;
+  const nationName = NATION_BY_ID[seat.nation].name;
+  if (roll === 0) {
+    seat.gold = floorCents(seat.gold + 50);
+    events.push(pushFeed(state, 'wonder', `⚱ ${nationName} нашёл в древних руинах клад (+50 золота)!`, [tile.q, tile.r]));
+  } else if (roll === 1) {
+    seat.cultureStored = floorCents(seat.cultureStored + 25);
+    events.push(pushFeed(state, 'wonder', `⚱ ${nationName} открыл в руинах древние предания (+25 культуры)!`, [tile.q, tile.r]));
+  } else if (roll === 2) {
+    seat.scienceStored = floorCents(seat.scienceStored + 25);
+    events.push(pushFeed(state, 'wonder', `⚱ ${nationName} изучил в руинах древние свитки (+25 науки)!`, [tile.q, tile.r]));
+  } else if (roll === 3) {
+    const cap = Object.values(state.cities).find((c) => c.owner === seat.id && c.isCapital) ??
+      Object.values(state.cities).find((c) => c.owner === seat.id);
+    if (cap) {
+      cap.population += 1;
+      assignWorkersForCity(state, cap);
+      events.push(pushFeed(state, 'wonder', `⚱ Выжившие из руин присоединились к ${cap.name} (+1 житель)!`, [tile.q, tile.r]));
+    } else {
+      seat.gold = floorCents(seat.gold + 40);
+      events.push(pushFeed(state, 'wonder', `⚱ ${nationName} нашёл в руинах 40 золота!`, [tile.q, tile.r]));
+    }
+  } else {
+    unit.xp += 10;
+    unit.hp = Math.min(100, unit.hp + 30);
+    checkUnitPromotion(unit);
+    events.push(pushFeed(state, 'wonder', `⚱ Отряд ${nationName} получил опыт в руинах (+10 XP, +30 HP)!`, [tile.q, tile.r]));
+  }
+}
+
+function checkUnitPromotion(unit: UnitState): void {
+  let level = unit.promotions.length + unit.promotionsReady;
+  while (level < PROMOTION_XP_THRESHOLDS.length && unit.xp >= PROMOTION_XP_THRESHOLDS[level]!) {
+    unit.promotionsReady += 1;
+    level += 1;
+  }
+}
+
+function awardUnitXp(unit: UnitState, amount: number): void {
+  if (UNIT_TYPES[unit.type].civilian) return;
+  unit.xp += amount;
+  checkUnitPromotion(unit);
 }
 
 function advanceSeatEra(seat: SeatState): void {
@@ -685,6 +767,29 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
     seat.cultureStored = floorCents(seat.cultureStored + snap.culturePerTurn);
     seat.scienceStored = floorCents(seat.scienceStored + scienceIncome);
 
+    // Golden Age tracking (Civ V-style surplus happiness accumulation)
+    if (seat.goldenAgeTurns > 0) {
+      seat.goldenAgeTurns -= 1;
+      if (seat.goldenAgeTurns === 0) {
+        events.push(pushFeed(state, 'system', `${NATION_BY_ID[seat.nation].name}: Золотой век завершился.`));
+      }
+    } else if (snap.happiness.total > 0) {
+      seat.goldenAgePoints += snap.happiness.total;
+      if (seat.goldenAgePoints >= seat.goldenAgeNeeded) {
+        seat.goldenAgePoints -= seat.goldenAgeNeeded;
+        seat.goldenAgesTriggered += 1;
+        seat.goldenAgeNeeded = GOLDEN_AGE_BASE_COST + seat.goldenAgesTriggered * GOLDEN_AGE_STEP_COST;
+        seat.goldenAgeTurns = seat.nation === 'persia' ? GOLDEN_AGE_DURATION + 4 : GOLDEN_AGE_DURATION;
+        events.push(
+          pushFeed(
+            state,
+            'wonder',
+            `✦ ${NATION_BY_ID[seat.nation].name} вступает в Золотой век на ${seat.goldenAgeTurns} ходов (+20% пр./кул., +1 зол. с золотых клеток)!`,
+          ),
+        );
+      }
+    }
+
     // 3. Research (max 1 tech per turn, full carry-over)
     if (seat.currentTech && !seat.techs.includes(seat.currentTech)) {
       const cost = getTechEffectiveCost(state, sid, seat.currentTech);
@@ -730,12 +835,12 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
         }
       }
 
-      // Border expansion (4 local culture per tile)
+      // Border expansion (BORDER_CULTURE_STEP local culture per tile)
       city.cultureStored = floorCents(city.cultureStored + y.culture);
-      if (city.cultureStored >= 4) {
+      if (city.cultureStored >= BORDER_CULTURE_STEP) {
         const tileCoord = pickNextBorderTile(state, city);
         if (tileCoord) {
-          city.cultureStored = floorCents(city.cultureStored - 4);
+          city.cultureStored = floorCents(city.cultureStored - BORDER_CULTURE_STEP);
           claimTileForCity(state, city, tileCoord[0], tileCoord[1]);
         }
       }
@@ -889,18 +994,62 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
   // 6. Great people
   checkGreatPeople(state, events);
 
-  // 7. Heal units that skipped turn without moving/attacking
+  // 7. Heal units that skipped turn or are fortified without moving/attacking
   for (const u of Object.values(state.units)) {
-    if (u.skipped && !u.movedThisTurn && !u.attackedThisTurn && u.hp < 100) {
-      const tile = state.tiles[tileKey(u.q, u.r)];
-      const onOwn = tile?.ownerCity ? state.cities[tile.ownerCity]?.owner === u.owner : false;
-      u.hp = Math.min(100, u.hp + (onOwn ? 15 : 5));
-      u.revision += 1;
+    if ((u.skipped || u.fortified) && !u.movedThisTurn && !u.attackedThisTurn) {
+      if (u.hp < 100) {
+        const tile = state.tiles[tileKey(u.q, u.r)];
+        const ownerCity = tile?.ownerCity ? state.cities[tile.ownerCity] : undefined;
+        let heal = 10; // neutral
+        if (ownerCity?.owner === u.owner) heal = 15;
+        else if (ownerCity && getRelation(state, u.owner, ownerCity.owner).status === 'war') heal = 5;
+        u.hp = Math.min(100, u.hp + heal);
+        u.revision += 1;
+      }
+      if (u.fortified) {
+        u.fortifiedTurns = Math.min(3, u.fortifiedTurns + 1);
+      }
     }
     u.moves = getUnitMaxMoves(state, u);
     u.skipped = false;
     u.movedThisTurn = false;
     u.attackedThisTurn = false;
+
+    // Auto-explore one smart step toward hidden fog or nearby ruins
+    if (u.autoExplore && state.seats[u.owner]?.alive) {
+      const seat = state.seats[u.owner]!;
+      const exploredSet = new Set(seat.explored);
+      let bestTile: [number, number] | null = null;
+      let bestScore = -9999;
+      for (const [nq, nr] of hexNeighbors(u.q, u.r)) {
+        const step = computeStepCost(state, u, [u.q, u.r], [nq, nr]);
+        if (!step.legal) continue;
+        const nt = state.tiles[tileKey(nq, nr)];
+        if (!nt) continue;
+        let sc = nt.ruins ? 50 : 0;
+        for (const [aq, ar] of hexNeighbors(nq, nr)) {
+          const ak = tileKey(aq, ar);
+          if (state.tiles[ak] && !exploredSet.has(ak)) sc += 3;
+        }
+        sc += ((nq * 7 + nr * 13 + state.turn) % 3) * 0.1;
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestTile = [nq, nr];
+        }
+      }
+      if (bestTile) {
+        u.q = bestTile[0];
+        u.r = bestTile[1];
+        u.moves = Math.max(0, u.moves - 1);
+        u.revision += 1;
+        const landTile = state.tiles[tileKey(u.q, u.r)];
+        if (landTile?.ruins) {
+          triggerRuins(state, seat, u, landTile, events);
+        }
+      } else {
+        u.autoExplore = false;
+      }
+    }
   }
 
   // 8. Check victories before advancing turn
@@ -1169,19 +1318,29 @@ export function applyCommand(
         events.push(pushFeed(state, 'combat', `${NATION_BY_ID[currentSeat.nation].name} захватил гражданский отряд.`, command.to));
       }
 
+      const fromCoord: [number, number] = [unit.q, unit.r];
+      const zocStop = isZoCMove(state, unit, fromCoord, command.to);
       unit.q = command.to[0];
       unit.r = command.to[1];
-      unit.moves = movesLeft;
+      unit.moves = zocStop ? 0 : movesLeft;
       unit.movedThisTurn = true;
       unit.skipped = false;
+      unit.fortified = false;
+      unit.fortifiedTurns = 0;
+      unit.autoExplore = false;
       unit.revision += 1;
       if (step.embark) unit.embarked = true;
       if (step.disembark) unit.embarked = false;
 
+      const landTile = state.tiles[tileKey(unit.q, unit.r)];
+      if (landTile?.ruins) {
+        triggerRuins(state, currentSeat, unit, landTile, events);
+      }
+
       const contacts = refreshVisibilityAndContacts(state);
       for (const cMsg of contacts) events.push(pushFeed(state, 'diplomacy', cMsg));
 
-      const receipt = makeReceipt(state, currentSeat, command, true, undefined, undefined, { movesLeft });
+      const receipt = makeReceipt(state, currentSeat, command, true, undefined, undefined, { movesLeft: unit.moves });
       return { state, receipt, events, turnClosed };
     }
 
@@ -1235,7 +1394,11 @@ export function applyCommand(
       unit.lastAttackAt = nowMs;
       unit.lastAttackTurn = state.turn;
       unit.skipped = false;
+      unit.fortified = false;
+      unit.fortifiedTurns = 0;
+      unit.autoExplore = false;
       unit.revision += 1;
+      if (unit.hp > 0) awardUnitXp(unit, forecast.ranged ? 3 : 5);
 
       const victimSeat = state.seats[targetOwnerId];
       if (victimSeat) victimSeat.ready = false;
@@ -1245,6 +1408,7 @@ export function applyCommand(
         const target = state.units[command.targetId]!;
         target.hp = forecast.defenderHpAfter;
         target.revision += 1;
+        if (target.hp > 0) awardUnitXp(target, 4);
         if (target.hp <= 0) {
           delete state.units[target.id];
           currentSeat.kills += 1;
@@ -1346,9 +1510,173 @@ export function applyCommand(
       if (unit.owner !== actorId) return fail(state, currentSeat, command, 'NOT_OWNER', 'Чужой отряд');
       if (unit.revision !== command.revision) return fail(state, currentSeat, command, 'STALE', 'Отряд изменился');
       unit.skipped = true;
+      unit.autoExplore = false;
       unit.moves = 0;
       unit.revision += 1;
       const receipt = makeReceipt(state, currentSeat, command, true, undefined, undefined, { movesLeft: 0 });
+      return { state, receipt, events, turnClosed };
+    }
+
+    case 'FORTIFY': {
+      const unit = state.units[command.unit];
+      if (!unit) return fail(state, currentSeat, command, 'NOT_FOUND', 'Отряд не найден');
+      if (unit.owner !== actorId) return fail(state, currentSeat, command, 'NOT_OWNER', 'Чужой отряд');
+      if (unit.revision !== command.revision) return fail(state, currentSeat, command, 'STALE', 'Отряд изменился');
+      if (UNIT_TYPES[unit.type].civilian) return fail(state, currentSeat, command, 'INVALID_COMMAND', 'Нельзя укрепить гражданский отряд');
+      unit.fortified = true;
+      unit.fortifiedTurns = Math.max(1, unit.fortifiedTurns);
+      unit.autoExplore = false;
+      unit.skipped = true;
+      unit.moves = 0;
+      unit.revision += 1;
+      const receipt = makeReceipt(state, currentSeat, command, true, undefined, undefined, { movesLeft: 0 });
+      return { state, receipt, events, turnClosed };
+    }
+
+    case 'AUTO_EXPLORE': {
+      const unit = state.units[command.unit];
+      if (!unit) return fail(state, currentSeat, command, 'NOT_FOUND', 'Отряд не найден');
+      if (unit.owner !== actorId) return fail(state, currentSeat, command, 'NOT_OWNER', 'Чужой отряд');
+      if (unit.revision !== command.revision) return fail(state, currentSeat, command, 'STALE', 'Отряд изменился');
+      unit.autoExplore = command.enabled;
+      if (command.enabled) unit.fortified = false;
+      unit.revision += 1;
+      const receipt = makeReceipt(state, currentSeat, command, true);
+      return { state, receipt, events, turnClosed };
+    }
+
+    case 'PROMOTE': {
+      const unit = state.units[command.unit];
+      if (!unit) return fail(state, currentSeat, command, 'NOT_FOUND', 'Отряд не найден');
+      if (unit.owner !== actorId) return fail(state, currentSeat, command, 'NOT_OWNER', 'Чужой отряд');
+      if (unit.revision !== command.revision) return fail(state, currentSeat, command, 'STALE', 'Отряд изменился');
+      if (unit.promotionsReady <= 0) return fail(state, currentSeat, command, 'REQUIREMENT_NOT_MET', 'Нет доступных повышений');
+      const promoDef = PROMOTIONS[command.promotion];
+      if (!promoDef) return fail(state, currentSeat, command, 'INVALID_COMMAND', 'Неизвестное повышение');
+      unit.promotionsReady -= 1;
+      if (command.promotion === 'instant_heal') {
+        unit.hp = Math.min(100, unit.hp + 50);
+      } else {
+        unit.promotions.push(command.promotion);
+      }
+      unit.revision += 1;
+      events.push(pushFeed(state, 'system', `${getUnitDisplayName(unit.type, currentSeat.nation)} получил повышение: «${promoDef.name}»!`, [unit.q, unit.r]));
+      const receipt = makeReceipt(state, currentSeat, command, true);
+      return { state, receipt, events, turnClosed };
+    }
+
+    case 'DISBAND': {
+      const unit = state.units[command.unit];
+      if (!unit) return fail(state, currentSeat, command, 'NOT_FOUND', 'Отряд не найден');
+      if (unit.owner !== actorId) return fail(state, currentSeat, command, 'NOT_OWNER', 'Чужой отряд');
+      if (unit.revision !== command.revision) return fail(state, currentSeat, command, 'STALE', 'Отряд изменился');
+      delete state.units[unit.id];
+      updateSupplyPenalties(state);
+      const receipt = makeReceipt(state, currentSeat, command, true);
+      return { state, receipt, events, turnClosed };
+    }
+
+    case 'MOVE_PATH': {
+      const unit = state.units[command.unit];
+      if (!unit) return fail(state, currentSeat, command, 'NOT_FOUND', 'Отряд не найден');
+      if (unit.owner !== actorId) return fail(state, currentSeat, command, 'NOT_OWNER', 'Чужой отряд');
+      if (unit.revision !== command.revision) return fail(state, currentSeat, command, 'STALE', 'Отряд изменился');
+      if (unit.moves <= 0) return fail(state, currentSeat, command, 'NO_MOVES', 'Нет очков движения');
+
+      const path = findUnitPath(state, unit, command.to);
+      if (path.length === 0) return fail(state, currentSeat, command, 'IMPASSABLE', 'Путь недоступен');
+
+      let stepped = false;
+      for (const targetCoord of path) {
+        if (unit.moves <= 0) break;
+        const step = computeStepCost(state, unit, [unit.q, unit.r], targetCoord);
+        if (!step.legal) break;
+        const maxMoves = getUnitMaxMoves(state, unit);
+        let movesLeft: number;
+        if (unit.moves < step.cost) {
+          if (!stepped && unit.moves >= maxMoves - 1e-6 && maxMoves < step.cost) {
+            movesLeft = 0;
+          } else {
+            break;
+          }
+        } else {
+          movesLeft = floorCents(unit.moves - step.cost);
+        }
+        const zocStop = isZoCMove(state, unit, [unit.q, unit.r], targetCoord);
+        const enemyCiv = findCivilianUnitAt(state, targetCoord[0], targetCoord[1]);
+        if (enemyCiv && enemyCiv.owner !== actorId) {
+          enemyCiv.owner = actorId;
+          enemyCiv.moves = 0;
+          enemyCiv.revision += 1;
+          events.push(pushFeed(state, 'combat', `${NATION_BY_ID[currentSeat.nation].name} захватил гражданский отряд.`, targetCoord));
+        }
+        unit.q = targetCoord[0];
+        unit.r = targetCoord[1];
+        unit.moves = zocStop ? 0 : movesLeft;
+        unit.movedThisTurn = true;
+        unit.skipped = false;
+        unit.fortified = false;
+        unit.fortifiedTurns = 0;
+        unit.autoExplore = false;
+        unit.revision += 1;
+        if (step.embark) unit.embarked = true;
+        if (step.disembark) unit.embarked = false;
+        stepped = true;
+
+        const landTile = state.tiles[tileKey(unit.q, unit.r)];
+        if (landTile?.ruins) {
+          triggerRuins(state, currentSeat, unit, landTile, events);
+          break; // pause on ruins discovery
+        }
+        if (zocStop) break;
+      }
+
+      if (!stepped) return fail(state, currentSeat, command, 'NO_MOVES', 'Невозможно пройти');
+      const contacts = refreshVisibilityAndContacts(state);
+      for (const cMsg of contacts) events.push(pushFeed(state, 'diplomacy', cMsg));
+      const receipt = makeReceipt(state, currentSeat, command, true, undefined, undefined, { movesLeft: unit.moves });
+      return { state, receipt, events, turnClosed };
+    }
+
+    case 'BUY_ORDER': {
+      const city = state.cities[command.city];
+      if (!city || city.owner !== actorId) return fail(state, currentSeat, command, 'NOT_OWNER', 'Чужой город');
+      if (command.order.kind !== 'building' && command.order.kind !== 'unit') {
+        return fail(state, currentSeat, command, 'INVALID_COMMAND', 'За золото покупаются только здания и отряды');
+      }
+      const err = validateQueueOrder(state, currentSeat, city, command.order.kind, command.order.refId);
+      if (err) return fail(state, currentSeat, command, err.code, err.message);
+      const meta = getOrderCostAndName(currentSeat, command.order.kind, command.order.refId);
+      if (!meta) return fail(state, currentSeat, command, 'INVALID_COMMAND', 'Неизвестный объект');
+      const goldCost = meta.cost * GOLD_BUY_MULTIPLIER;
+      if (currentSeat.gold < goldCost) {
+        return fail(state, currentSeat, command, 'NO_FUNDS', `Нужно ${goldCost} золота`);
+      }
+
+      if (command.order.kind === 'building') {
+        const bId = command.order.refId as BuildingId;
+        city.buildings.push(bId);
+        if (bId === 'walls') {
+          city.maxHp += 40;
+          city.hp += 40;
+        }
+        city.queue = city.queue.filter((q) => !(q.kind === 'building' && q.refId === bId));
+        currentSeat.gold = floorCents(currentSeat.gold - goldCost);
+        events.push(pushFeed(state, 'city', `${city.name}: куплено «${meta.name}» за ${goldCost} зол.`, [city.q, city.r]));
+      } else {
+        const uType = command.order.refId as UnitTypeId;
+        const spawnTile = findSpawnTileForUnit(state, city, uType);
+        if (!spawnTile) return fail(state, currentSeat, command, 'OCCUPIED', 'Нет свободной клетки у города');
+        if (uType === 'settler') {
+          if (city.population < 2) return fail(state, currentSeat, command, 'REQUIREMENT_NOT_MET', 'Нужно население от 2');
+          city.population = Math.max(1, city.population - 1);
+          assignWorkersForCity(state, city);
+        }
+        createUnit(state, actorId, uType, spawnTile[0], spawnTile[1]);
+        currentSeat.gold = floorCents(currentSeat.gold - goldCost);
+        events.push(pushFeed(state, 'city', `${city.name}: нанят «${meta.name}» за ${goldCost} зол.`, [city.q, city.r]));
+      }
+      const receipt = makeReceipt(state, currentSeat, command, true);
       return { state, receipt, events, turnClosed };
     }
 
@@ -1394,7 +1722,7 @@ export function applyCommand(
       if (unit.revision !== command.revision) return fail(state, currentSeat, command, 'STALE', 'Отряд изменился');
       const check = canFoundCityAt(state, actorId, unit.q, unit.r);
       if (!check.ok) return fail(state, currentSeat, command, 'CANNOT_FOUND', check.reason);
-      const startProd = currentSeat.course === 'expansion' ? 6 : 0;
+      const startProd = currentSeat.course === 'expansion' ? 18 : 0;
       const name = nextCityName(state, currentSeat);
       createCity(state, actorId, unit.q, unit.r, false, name, startProd);
       delete state.units[unit.id];
@@ -1429,7 +1757,7 @@ export function applyCommand(
         const receipt = makeReceipt(state, currentSeat, command, true);
         return { state, receipt, events, turnClosed };
       }
-      if (currentSeat.gold < BUY_TILE_COST) return fail(state, currentSeat, command, 'NO_FUNDS', 'Нужно 8 золота');
+      if (currentSeat.gold < BUY_TILE_COST) return fail(state, currentSeat, command, 'NO_FUNDS', `Нужно ${BUY_TILE_COST} золота`);
       currentSeat.gold = floorCents(currentSeat.gold - BUY_TILE_COST);
       claimTileForCity(state, city, tile.q, tile.r);
       assignWorkersForCity(state, city);

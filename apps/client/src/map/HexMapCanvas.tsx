@@ -10,6 +10,7 @@ import {
   hexDist,
   hexToNumber,
   pixelToAxial,
+  previewUnitPath,
   tileKey,
 } from './hexMath';
 
@@ -503,6 +504,31 @@ function Canvas2DHexMap({
         ctx.fill();
       }
 
+      // Ancient Ruins (golden arch/obelisk)
+      if (tile.ruins && !lowDetail && !tile.city) {
+        ctx.save();
+        ctx.fillStyle = '#d9b968';
+        ctx.strokeStyle = '#3b2e16';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x - 10, y + 8);
+        ctx.lineTo(x - 10, y - 4);
+        ctx.lineTo(x - 4, y - 10);
+        ctx.lineTo(x + 4, y - 10);
+        ctx.lineTo(x + 10, y - 4);
+        ctx.lineTo(x + 10, y + 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#152528';
+        ctx.fillRect(x - 3.5, y - 2, 7, 10);
+        ctx.fillStyle = '#ffe599';
+        ctx.beginPath();
+        ctx.arc(x, y - 5, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
       // Resource badge
       if (layers.resources && tile.resource && !lowDetail && !tile.city) {
         const rDef = RESOURCES[tile.resource as ResourceId];
@@ -548,7 +574,7 @@ function Canvas2DHexMap({
       }
     }
 
-    // 2. Movement / attack highlights & hover preview arrow
+    // 2. Movement / attack highlights & Civ-style multi-step path preview
     const selUnit = selectedUnitId ? view.units.find((u) => u.id === selectedUnitId) : undefined;
     if (selUnit && selUnit.owner === view.mySeatId && selUnit.moves > 0) {
       for (const [dq, dr] of HEX_DIRS) {
@@ -598,14 +624,45 @@ function Canvas2DHexMap({
         const dist = hexDist([selUnit.q, selUnit.r], hoveredTile);
         const enemyAt = view.units.find((u) => u.q === hoveredTile[0] && u.r === hoveredTile[1] && u.owner !== view.mySeatId);
         const isAttack = Boolean(enemyAt && dist <= Math.max(1, selUnit.range));
-        if (dist <= Math.max(1, selUnit.range)) {
-          ctx.fillStyle = isAttack ? '#e05246' : '#f3ecd8';
-          const steps = 6;
-          for (let i = 1; i < steps; i++) {
-            const t = i / steps;
+        if (isAttack) {
+          ctx.fillStyle = '#e05246';
+          for (let i = 1; i < 6; i++) {
+            const t = i / 6;
             ctx.beginPath();
-            ctx.arc(sp.x + (hp.x - sp.x) * t, sp.y + (hp.y - sp.y) * t, 2.8, 0, Math.PI * 2);
+            ctx.arc(sp.x + (hp.x - sp.x) * t, sp.y + (hp.y - sp.y) * t, 3.2, 0, Math.PI * 2);
             ctx.fill();
+          }
+        } else {
+          const path = previewUnitPath(view, tileMap, selUnit, hoveredTile);
+          if (path.length > 0) {
+            ctx.save();
+            ctx.strokeStyle = '#f5d47a';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([6, 5]);
+            ctx.beginPath();
+            ctx.moveTo(sp.x, sp.y);
+            for (const step of path) {
+              const pt = axialToPixel(step.coord[0], step.coord[1]);
+              ctx.lineTo(pt.x, pt.y);
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            const last = path[path.length - 1]!;
+            const lp = axialToPixel(last.coord[0], last.coord[1]);
+            ctx.fillStyle = '#152528';
+            ctx.strokeStyle = '#f5d47a';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(lp.x, lp.y, 11, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#f5d47a';
+            ctx.font = 'bold 11px "Segoe UI", system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(last.turnNum), lp.x, lp.y + 0.5);
+            ctx.restore();
           }
         }
       }
@@ -626,7 +683,7 @@ function Canvas2DHexMap({
       }
     }
 
-    // 3. Cities
+    // 3. Cities (rich Civ V-style banners with growth & build progress)
     for (const tile of view.tiles) {
       if (!tile.city) continue;
       const city = tile.city;
@@ -658,9 +715,12 @@ function Canvas2DHexMap({
         ctx.stroke();
       }
 
-      const label = `${city.originalCapitalOf ? '★' : '🏛'} ${city.name} ${city.population}`;
+      const growthTag = city.turnsToGrow !== undefined ? ` +${city.turnsToGrow}х` : '';
+      const label = `${city.originalCapitalOf ? '★' : '🏛'} ${city.name} ${city.population}${growthTag}`;
       ctx.font = 'bold 11px "Segoe UI", system-ui, sans-serif';
-      const bannerW = Math.max(68, ctx.measureText(label).width + 18);
+      const subText = city.buildingName ? `${city.buildingName} · ${city.buildingTurnsLeft ?? '?'}х` : '';
+      const bannerW = Math.max(82, ctx.measureText(label).width + 18, subText ? ctx.measureText(subText).width + 18 : 0);
+      const bannerH = subText ? 31 : 20;
 
       if (city.hp < city.maxHp) {
         const pct = Math.max(0, city.hp / city.maxHp);
@@ -674,17 +734,23 @@ function Canvas2DHexMap({
       ctx.strokeStyle = col;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.roundRect(x - bannerW / 2, y + 12, bannerW, 20, 4);
+      ctx.roundRect(x - bannerW / 2, y + 12, bannerW, bannerH, 4);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#f3ecd8';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, x, y + 22);
+      ctx.fillText(label, x, y + 21);
+
+      if (subText) {
+        ctx.font = '10px "Segoe UI", system-ui, sans-serif';
+        ctx.fillStyle = '#d4be8b';
+        ctx.fillText(subText, x, y + 34);
+      }
     }
 
-    // 4. Units
+    // 4. Units (with fortify/auto-explore/promotion status pips)
     const unitBuckets = new Map<string, UnitView[]>();
     for (const u of view.units) {
       const k = tileKey(u.q, u.r);
@@ -706,7 +772,7 @@ function Canvas2DHexMap({
         const uy = base.y + oy;
 
         const isSelected = u.id === selectedUnitId;
-        const canAct = u.owner === view.mySeatId && u.moves > 0 && !u.skipped;
+        const canAct = u.owner === view.mySeatId && u.moves > 0 && !u.skipped && !u.fortified && !u.autoExplore;
 
         if (isSelected) {
           ctx.strokeStyle = '#f5d47a';
@@ -730,6 +796,19 @@ function Canvas2DHexMap({
           ctx.roundRect(ux - 11, uy - 11, 22, 22, 4);
           ctx.fill();
           ctx.stroke();
+        } else if (u.fortified) {
+          // Shield silhouette for fortified units
+          ctx.strokeStyle = '#f5d47a';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(ux - 11, uy - 11);
+          ctx.lineTo(ux + 11, uy - 11);
+          ctx.lineTo(ux + 11, uy + 1);
+          ctx.lineTo(ux, uy + 13);
+          ctx.lineTo(ux - 11, uy + 1);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
         } else {
           ctx.strokeStyle = '#152528';
           ctx.lineWidth = 2;
@@ -739,6 +818,7 @@ function Canvas2DHexMap({
           ctx.stroke();
         }
 
+        // Unit HP bar
         const hpPct = Math.max(0, u.hp / 100);
         ctx.fillStyle = '#152528';
         ctx.fillRect(ux - 13, uy + 14, 26, 4);
@@ -751,6 +831,28 @@ function Canvas2DHexMap({
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(sym, ux, uy + 0.5);
+
+        // Promotion ready golden chevron badge
+        if (u.promotionsReady > 0) {
+          ctx.fillStyle = '#f5c84c';
+          ctx.strokeStyle = '#152528';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(ux + 11, uy - 11, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#152528';
+          ctx.font = 'bold 8px sans-serif';
+          ctx.fillText('▲', ux + 11, uy - 10.5);
+        } else if (u.autoExplore) {
+          ctx.fillStyle = '#78c8e8';
+          ctx.strokeStyle = '#152528';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(ux + 11, uy - 11, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       });
     }
 

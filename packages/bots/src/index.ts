@@ -114,9 +114,17 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
     }
   }
 
+  // 4b. Claim ready promotions on units
+  for (const u of view.units) {
+    if (u.owner === view.mySeatId && u.promotionsReady > 0) {
+      const promo = u.hp < 60 ? 'instant_heal' : persona === 'conqueror' ? 'assault' : 'entrench';
+      return { id: cid('promo'), turn: view.turn, type: 'PROMOTE', unit: u.id, revision: u.revision, promotion: promo };
+    }
+  }
+
   // 5. Improve owned resource or tile if gold allows
-  const impCost = (view.self.policies.citizenship ?? 0) >= 2 ? 8 : 10;
-  if (view.self.gold >= impCost + 10) {
+  const impCost = (view.self.policies.citizenship ?? 0) >= 2 ? 14 : 18;
+  if (view.self.gold >= impCost + 15) {
     for (const city of view.cities) {
       for (const [oq, or] of city.ownedTiles) {
         if (oq === city.q && or === city.r) continue;
@@ -124,7 +132,7 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
         if (!t || !t.terrain || t.improvement) continue;
         const def = TERRAINS[t.terrain as TerrainId];
         if (!def || !def.improvement) continue;
-        if (t.resource || view.self.gold >= impCost + 25) {
+        if (t.resource || view.self.gold >= impCost + 40) {
           return { id: cid('imp'), turn: view.turn, type: 'IMPROVE', to: [oq, or], kind: 'improvement' };
         }
       }
@@ -139,7 +147,7 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
     if (city.queue.length > 0) continue;
     // Build settler early if under target
     if (
-      view.turn < 24 &&
+      view.turn < Math.floor(view.maxTurns * 0.55) &&
       view.cities.length + mySettlers < targetCities &&
       city.population >= 2 &&
       view.self.happiness >= 0
@@ -212,7 +220,7 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
   }
 
   // 8. Consider declaring war if conqueror with advantage & met neighbor
-  if (view.turn >= 8 && persona === 'conqueror') {
+  if (view.turn >= 18 && persona === 'conqueror') {
     const metPeace = view.seats.find(
       (s) => s.id !== view.mySeatId && s.alive && s.met && s.relation === 'peace' && s.truceTurns === 0 && s.nonAggressionTurns === 0,
     );
@@ -288,21 +296,21 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
 
     // Heal if injured
     if (unit.hp < 50) {
-      return { id: cid('heal'), turn: view.turn, type: 'SKIP', unit: unit.id, revision: unit.revision };
+      return { id: cid('heal'), turn: view.turn, type: 'FORTIFY', unit: unit.id, revision: unit.revision };
     }
 
-    // Move toward enemy or explore fog
+    // Move toward enemy, ruins, or explore fog
     const target = enemyUnits[0];
     const step = pickMoveStep(view, tileMap, unit, (nq, nr) => {
       if (target) return -hexDist([nq, nr], [target.q, target.r]);
-      // Prefer tiles with hidden neighbors (exploration)
-      let hiddenCount = 0;
+      const tile = tileMap.get(tileKey(nq, nr));
+      let score = tile?.ruins ? 40 : 0;
       for (const [dq, dr] of HEX_DIRS) {
         const nt = tileMap.get(tileKey(nq + dq, nr + dr));
-        if (!nt || nt.state === 'hidden') hiddenCount += 3;
-        else if (nt.state === 'explored') hiddenCount += 1;
+        if (!nt || nt.state === 'hidden') score += 3;
+        else if (nt.state === 'explored') score += 1;
       }
-      return hiddenCount + ((nq * 7 + nr * 13 + view.turn) % 3) * 0.1;
+      return score + ((nq * 7 + nr * 13 + view.turn) % 3) * 0.1;
     });
     if (step) {
       return { id: cid('mov'), turn: view.turn, type: 'MOVE', unit: unit.id, revision: unit.revision, to: step };
