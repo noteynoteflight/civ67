@@ -1,0 +1,21 @@
+{
+  "name": "veka",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "apps/client",
+    "apps/server",
+    "packages/rules",
+    "packages/protocol",
+    "packages/bots",
+    "packages/content"
+  ],
+  "scripts": {
+    "check:structure": "node scripts/check-structure.mjs",
+    "test": "node --test tests/scaffold.test.mjs"
+  }
+}

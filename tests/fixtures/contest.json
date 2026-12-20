@@ -1,0 +1,64 @@
+{
+  "turn": 1,
+  "nowMs": 1000,
+  "deadlineMs": 61000,
+  "terrain": "plains",
+  "tiles": [
+    [
+      0,
+      0
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      2,
+      0
+    ]
+  ],
+  "units": [
+    {
+      "id": "A",
+      "owner": "A",
+      "q": 0,
+      "r": 0,
+      "moves": 2,
+      "revision": 0,
+      "type": "warrior"
+    },
+    {
+      "id": "B",
+      "owner": "B",
+      "q": 2,
+      "r": 0,
+      "moves": 2,
+      "revision": 0,
+      "type": "warrior"
+    }
+  ],
+  "commands": [
+    {
+      "id": "moveA",
+      "turn": 1,
+      "type": "MOVE",
+      "unit": "A",
+      "revision": 0,
+      "to": [
+        1,
+        0
+      ]
+    },
+    {
+      "id": "moveB",
+      "turn": 1,
+      "type": "MOVE",
+      "unit": "B",
+      "revision": 0,
+      "to": [
+        1,
+        0
+      ]
+    }
+  ]
+}
