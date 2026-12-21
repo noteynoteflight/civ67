@@ -370,7 +370,7 @@ input[type='checkbox'] {
   border-right: none;
   border-radius: 3px 0 0 3px;
   padding: 5px 8px 5px 10px;
-  max-width: 320px;
+  max-width: 400px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
 }
 
@@ -391,7 +391,7 @@ input[type='checkbox'] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 280px;
+  max-width: 360px;
 }
 
 .notif-label-btn:hover {
@@ -568,7 +568,7 @@ input[type='checkbox'] {
 }
 
 .hud-context-card {
-  width: 386px;
+  width: 408px;
   padding: 10px 12px;
   display: flex;
   flex-direction: column;

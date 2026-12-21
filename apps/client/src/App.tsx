@@ -1647,6 +1647,16 @@ export function App() {
                         <Icon name="promote" size={10} /> Повыш.
                       </span>
                     )}
+                    {selectedUnit.owner === view.mySeatId && (
+                      <button
+                        className="btn btn-xs"
+                        style={{ marginLeft: 'auto' }}
+                        onClick={cycleFreeUnit}
+                        title="Следующий свободный отряд (Tab)"
+                      >
+                        <Icon name="next" size={12} /> ({view.self.freeUnitsCount})
+                      </button>
+                    )}
                   </div>
                   <div className="hp-bar" style={{ margin: '4px 0' }}>
                     <div
@@ -1814,9 +1824,6 @@ export function App() {
                       <Icon name="close" size={12} />
                     </button>
                   )}
-                  <button className="btn btn-xs" onClick={cycleFreeUnit} title="Следующий свободный отряд (Tab)">
-                    <Icon name="next" size={12} /> ({view.self.freeUnitsCount})
-                  </button>
                 </div>
               )}
             </div>
