@@ -286,10 +286,10 @@ export function GameModals({
                       ⚒ Пр. +{selectedCity.netProduction} · 💰 Зол. +{selectedCity.netGold} · 🧪 Нау. +{selectedCity.netScience}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
-                      <span className="ctx-sub" style={{ fontSize: 12 }}>Фокус:</span>
+                      <span className="ctx-sub" style={{ fontSize: 12, flexShrink: 0 }}>Фокус:</span>
                       <select
                         className="select"
-                        style={{ flex: 1, fontSize: 12, padding: '3px 6px' }}
+                        style={{ flex: 1, minWidth: 0, maxWidth: '100%', fontSize: 12, padding: '3px 6px' }}
                         value={selectedCity.profile}
                         title={profileDesc[selectedCity.profile as CityProfileId]}
                         onChange={(e) =>
@@ -301,9 +301,12 @@ export function GameModals({
                         }
                       >
                         {CITY_PROFILES.map((p) => (
-                          <option key={p.id} value={p.id}>{p.name} — {profileDesc[p.id]}</option>
+                          <option key={p.id} value={p.id}>{p.name}</option>
                         ))}
                       </select>
+                    </div>
+                    <div className="ctx-sub" style={{ fontSize: 11 }}>
+                      {profileDesc[selectedCity.profile as CityProfileId]}
                     </div>
                     <div className="ctx-sub" style={{ fontSize: 11 }}>
                       💡 Закройте окно и кликните по своей клетке, чтобы закрепить жителя (зелёная точка — авто, золотая — закреплена).

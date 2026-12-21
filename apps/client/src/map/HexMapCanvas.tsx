@@ -832,13 +832,13 @@ function Canvas2DHexMap({
               ctx.stroke();
               ctx.setLineDash([]);
               if (!lowDetail && v.self.gold >= BUY_TILE_COST) {
-                ctx.fillStyle = 'rgba(21, 37, 40, 0.78)';
-                ctx.fillRect(x - 12, y - 18, 24, 11);
+                ctx.fillStyle = 'rgba(21, 37, 40, 0.84)';
+                ctx.fillRect(x - 13, y + 10, 26, 11);
                 ctx.fillStyle = '#ffe07a';
-                ctx.font = 'bold 8px sans-serif';
+                ctx.font = 'bold 8.5px sans-serif';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(`${BUY_TILE_COST}$`, x, y - 12.5);
+                ctx.fillText(`${BUY_TILE_COST}$`, x, y + 15.5);
               }
               ctx.restore();
             }
