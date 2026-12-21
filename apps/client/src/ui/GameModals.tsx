@@ -22,6 +22,7 @@ import {
 } from '@veka/content';
 import type { CityDetailView, Command, Coord, PlayerView } from '@veka/protocol';
 import { sfx } from '../audio/sfx';
+import { Icon, NationCrest, UnitGlyph, type IconName } from './Icons';
 
 export type ModalId =
   | null
@@ -79,19 +80,20 @@ export function GameModals({
   if (!modal) return null;
 
   const nation = view.self.nation as NationId;
+  const nationDef = NATION_BY_ID[nation];
   const seatMap = new Map(view.seats.map((s) => [s.id, s]));
 
-  const titleMap: Record<Exclude<ModalId, null>, string> = {
-    tech: 'Наука и эпохи',
-    policy: 'Культура, курс и черты',
-    city: selectedCity ? `Город: ${selectedCity.name}` : 'Город',
-    empire: `Держава: ${NATION_BY_ID[nation]?.name ?? nation}`,
-    army: 'Войска',
-    diplomacy: 'Дипломатия и сделки',
-    victory: 'Победы, чудеса и великие люди',
-    chat: 'Чат и журнал событий',
-    settings: 'Настройки и управление матчем',
-    help: 'Цивилопедия и горячие клавиши',
+  const titleMeta: Record<Exclude<ModalId, null>, { label: string; icon: IconName }> = {
+    tech: { label: 'Наука и эпохи', icon: 'science' },
+    policy: { label: 'Культура, курс и черты', icon: 'culture' },
+    city: { label: selectedCity ? selectedCity.name : 'Город', icon: 'city' },
+    empire: { label: nationDef?.name ?? nation, icon: 'crown' },
+    army: { label: 'Войска', icon: 'army' },
+    diplomacy: { label: 'Дипломатия и сделки', icon: 'diplomacy' },
+    victory: { label: 'Победы, чудеса и великие люди', icon: 'trophy' },
+    chat: { label: 'Чат и летопись событий', icon: 'chat' },
+    settings: { label: 'Настройки и управление матчем', icon: 'settings' },
+    help: { label: 'Цивилопедия и управление', icon: 'help' },
   };
 
   return (
@@ -101,48 +103,72 @@ export function GameModals({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2>{titleMap[modal]}</h2>
-          <button className="btn btn-xs" onClick={onClose}>✕</button>
+          <h2>
+            <Icon name={titleMeta[modal].icon} size={20} style={{ color: 'var(--gold-bright)' }} />
+            <span>{titleMeta[modal].label}</span>
+          </h2>
+          <button className="btn btn-xs" onClick={onClose} aria-label="Закрыть">
+            <Icon name="close" size={14} />
+          </button>
         </div>
 
         <div className="modal-body">
           {modal === 'tech' && (
             <>
-              <div className="ctx-sub">
-                Эпоха: <strong>{ERAS[view.self.era]?.name}</strong> · Наука: <strong>+{view.self.sciencePerTurn}/ход</strong> ·
-                Для перехода в следующую эпоху достаточно 2 из 3 технологий текущей.
+              <div className="ctx-stat-row" style={{ paddingBottom: 8, borderBottom: '1px solid var(--brass-line)' }}>
+                <span>Эпоха: <strong style={{ color: 'var(--text-main)' }}>{ERAS[view.self.era]?.name}</strong></span>
+                <span className="ctx-stat-chip" style={{ color: 'var(--science-bright)' }}>
+                  <Icon name="science" size={14} />
+                  <strong className="tabular">+{view.self.sciencePerTurn}/ход</strong>
+                </span>
+                <span className="ctx-sub">Для перехода в следующую эпоху достаточно 2 из 3 технологий текущей.</span>
               </div>
+
               {ERAS.map((era) => {
                 const eraTechs = TECHS.filter((t) => t.era === era.id);
                 const unlocked = era.id <= view.self.era;
                 return (
-                  <div key={era.id} className="card-item">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                      <span>{era.name}</span>
-                      <span className="ctx-sub">Цена: {era.techCost}</span>
+                  <div key={era.id} className="ruled-section">
+                    <div className="section-heading">
+                      <span style={{ color: unlocked ? 'var(--gold-bright)' : 'var(--text-faint)' }}>{era.name}</span>
+                      <span className="ctx-sub tabular" style={{ fontFamily: 'var(--font-sans)', fontSize: 12, fontWeight: 500 }}>
+                        Цена: {era.techCost}
+                      </span>
                     </div>
                     <div className="grid-3">
                       {eraTechs.map((t) => {
                         const done = view.self.techs.includes(t.id);
                         const active = view.self.currentTech === t.id;
-                        const prog = view.self.techProgress[t.id] ?? 0;
+                        const prog = (view.self.techProgress[t.id] ?? 0) + (active ? view.self.scienceStored : 0);
+                        const pct = Math.min(100, Math.round((prog / Math.max(1, t.cost)) * 100));
                         return (
                           <button
                             key={t.id}
-                            className={`card-item ${active ? 'active' : ''}`}
-                            style={{ cursor: unlocked && !done ? 'pointer' : 'default', textAlign: 'left', opacity: unlocked || done ? 1 : 0.45 }}
+                            className={`tile-option ${done ? 'done' : active ? 'active' : ''}`}
+                            style={{ cursor: unlocked && !done ? 'pointer' : 'default', opacity: unlocked || done ? 1 : 0.48 }}
                             disabled={!unlocked || done}
                             onClick={() => {
                               sfx.click();
                               onSend({ type: 'RESEARCH', tech: t.id } as Omit<Command, 'id' | 'turn'>);
                             }}
                           >
-                            <div style={{ fontWeight: 700, fontSize: 13 }}>
-                              {done ? '✓ ' : active ? '● ' : ''}{t.name}
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 6 }}>
+                              <strong style={{ fontSize: 13, color: done ? 'var(--ok-bright)' : active ? 'var(--gold-bright)' : 'var(--text-main)' }}>
+                                {t.name}
+                              </strong>
+                              {done && <Icon name="check" size={14} style={{ color: 'var(--ok-bright)' }} />}
+                              {active && !done && <span className="status-badge info">В работе</span>}
                             </div>
-                            <div className="ctx-sub" style={{ fontSize: 11 }}>{t.unlocksLabel}</div>
-                            {!done && prog > 0 && (
-                              <div className="ctx-sub" style={{ fontSize: 11 }}>Прогресс: {prog.toFixed(0)}/{t.cost}</div>
+                            <div className="ctx-sub" style={{ fontSize: 11.5 }}>{t.unlocksLabel}</div>
+                            {!done && (active || prog > 0) && (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 2 }}>
+                                <div className="hp-bar" style={{ height: 4 }}>
+                                  <div style={{ width: `${pct}%`, background: 'var(--science)' }} />
+                                </div>
+                                <div className="ctx-sub tabular" style={{ fontSize: 10.5 }}>
+                                  {Math.floor(prog)}/{t.cost} ({pct}%)
+                                </div>
+                              </div>
                             )}
                           </button>
                         );
@@ -156,8 +182,13 @@ export function GameModals({
 
           {modal === 'policy' && (
             <>
-              <div className="card-item">
-                <div style={{ fontWeight: 700 }}>Стартовый курс (один бесплатный выбор)</div>
+              <div className="ruled-section">
+                <div className="section-heading">
+                  <span>Стартовый курс</span>
+                  <span className="ctx-sub" style={{ fontFamily: 'var(--font-sans)', fontSize: 12, fontWeight: 400 }}>
+                    один бесплатный выбор
+                  </span>
+                </div>
                 <div className="grid-2">
                   {(['tradition', 'expansion'] as const).map((cid) => {
                     const c = COURSES[cid];
@@ -165,15 +196,18 @@ export function GameModals({
                     return (
                       <button
                         key={cid}
-                        className={`card-item ${chosen ? 'active' : ''}`}
-                        style={{ cursor: !view.self.course ? 'pointer' : 'default', textAlign: 'left' }}
+                        className={`tile-option ${chosen ? 'done' : ''}`}
+                        style={{ cursor: !view.self.course ? 'pointer' : 'default' }}
                         disabled={Boolean(view.self.course) && !chosen}
                         onClick={() => {
                           sfx.tech();
                           onSend({ type: 'COURSE', course: cid } as Omit<Command, 'id' | 'turn'>);
                         }}
                       >
-                        <div style={{ fontWeight: 700 }}>{chosen ? '✓ ' : ''}{c.name}</div>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                          <strong style={{ fontSize: 14 }}>{c.name}</strong>
+                          {chosen && <span className="status-badge ready">Избрано</span>}
+                        </div>
                         <div className="ctx-sub" style={{ fontSize: 12 }}>{c.description}</div>
                       </button>
                     );
@@ -181,9 +215,13 @@ export function GameModals({
                 </div>
               </div>
 
-              <div className="ctx-sub">
-                Запас культуры: <strong className="tabular">{view.self.cultureStored.toFixed(0)}</strong> (+{view.self.culturePerTurn}/ход) ·
-                Следующая черта: <strong className="tabular">{view.self.nextPolicyCost}</strong> культуры.
+              <div className="ctx-stat-row">
+                <span className="ctx-stat-chip" style={{ color: 'var(--culture-bright)' }}>
+                  <Icon name="culture" size={14} />
+                  <strong className="tabular">{Math.floor(view.self.cultureStored)}</strong>
+                  <span>(+{view.self.culturePerTurn}/ход)</span>
+                </span>
+                <span>Следующая черта: <strong className="tabular">{view.self.nextPolicyCost}</strong> культуры</span>
               </div>
 
               <div className="grid-2">
@@ -191,9 +229,11 @@ export function GameModals({
                   const tier = view.self.policies[branch.id] ?? 0;
                   const canBuy = tier < 3 && view.self.cultureStored >= view.self.nextPolicyCost;
                   return (
-                    <div key={branch.id} className="card-item">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <strong>{branch.name} ({tier}/3)</strong>
+                    <div key={branch.id} className="ruled-section" style={{ borderBottom: '1px solid var(--brass-line)', paddingBottom: 10 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <strong className="serif" style={{ fontSize: 18, color: tier >= 3 ? 'var(--gold-bright)' : 'var(--text-main)' }}>
+                          {branch.name} <span className="tabular" style={{ fontFamily: 'var(--font-sans)', fontSize: 12, color: 'var(--text-muted)' }}>({tier}/3)</span>
+                        </strong>
                         <button
                           className="btn btn-xs gold"
                           disabled={!canBuy}
@@ -205,18 +245,26 @@ export function GameModals({
                           {tier >= 3 ? 'Завершено' : `Открыть (${view.self.nextPolicyCost})`}
                         </button>
                       </div>
-                      {branch.tiers.map((desc, idx) => (
-                        <div
-                          key={idx}
-                          style={{
-                            fontSize: 12,
-                            color: idx < tier ? '#a9e0a6' : 'var(--text-muted)',
-                            fontWeight: idx < tier ? 600 : 400,
-                          }}
-                        >
-                          {idx < tier ? '✓ ' : '○ '}{['I', 'II', 'III'][idx]}. {desc}
-                        </div>
-                      ))}
+                      <div className="ruled-list">
+                        {branch.tiers.map((desc, idx) => (
+                          <div
+                            key={idx}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              gap: 6,
+                              padding: '4px 0',
+                              fontSize: 12,
+                              color: idx < tier ? 'var(--ok-bright)' : 'var(--text-muted)',
+                            }}
+                          >
+                            {idx < tier
+                              ? <Icon name="check" size={13} style={{ marginTop: 2, color: 'var(--ok-bright)' }} />
+                              : <span style={{ width: 13, textAlign: 'center', color: 'var(--text-faint)' }}>—</span>}
+                            <span><strong>{['I', 'II', 'III'][idx]}.</strong> {desc}</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   );
                 })}
@@ -244,7 +292,7 @@ export function GameModals({
 
             const profileDesc: Record<CityProfileId, string> = {
               growth: 'Максимум еды и быстрого роста населения',
-              production: 'Максимум молотков для стройки и армии',
+              production: 'Максимум производства для стройки и армии',
               science: 'Приоритет роста и науки',
               trade: 'Максимум золота и торговых клеток',
               defense: 'Упор на производство и защиту города',
@@ -258,38 +306,46 @@ export function GameModals({
 
             return (
               <>
-                <div className="grid-2">
-                  <div className="card-item">
+                <div className="grid-2" style={{ paddingBottom: 12, borderBottom: '1px solid var(--brass-line)' }}>
+                  {/* Left: City metrics & focus */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                      <strong>Население: {selectedCity.population}</strong>
-                      <span className="ctx-sub tabular">HP {selectedCity.hp}/{selectedCity.maxHp} · Сила {selectedCity.strength}</span>
+                      <strong className="serif" style={{ fontSize: 18 }}>
+                        Население: {selectedCity.population}
+                      </strong>
+                      <span className="ctx-sub tabular">
+                        HP {selectedCity.hp}/{selectedCity.maxHp} · Сила {selectedCity.strength}
+                      </span>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                      <div className="ctx-sub tabular" style={{ fontSize: 11, display: 'flex', justifyContent: 'space-between' }}>
+                      <div className="ctx-sub tabular" style={{ fontSize: 11.5, display: 'flex', justifyContent: 'space-between' }}>
                         <span>Рост города ({selectedCity.netFood >= 0 ? `+${selectedCity.netFood}` : selectedCity.netFood} еды/х.)</span>
                         <span>{Math.floor(selectedCity.foodStored)}/{selectedCity.foodNeeded}{growthTurns ? ` · ${growthTurns} х.` : ' · стоп'}</span>
                       </div>
                       <div className="hp-bar">
-                        <div style={{ width: `${Math.min(100, Math.round((selectedCity.foodStored / Math.max(1, selectedCity.foodNeeded)) * 100))}%`, background: '#58c47a' }} />
+                        <div style={{ width: `${Math.min(100, Math.round((selectedCity.foodStored / Math.max(1, selectedCity.foodNeeded)) * 100))}%`, background: 'var(--ok)' }} />
                       </div>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                      <div className="ctx-sub tabular" style={{ fontSize: 11, display: 'flex', justifyContent: 'space-between' }}>
+                      <div className="ctx-sub tabular" style={{ fontSize: 11.5, display: 'flex', justifyContent: 'space-between' }}>
                         <span>Расширение границ (+{selectedCity.netCulture} кул./х.)</span>
                         <span>{Math.floor(selectedCity.cultureStored)}/{selectedCity.cultureNeeded}{borderTurns ? ` · ${borderTurns} х.` : ''}</span>
                       </div>
                       <div className="hp-bar">
-                        <div style={{ width: `${Math.min(100, Math.round((selectedCity.cultureStored / Math.max(1, selectedCity.cultureNeeded)) * 100))}%`, background: '#b48ce2' }} />
+                        <div style={{ width: `${Math.min(100, Math.round((selectedCity.cultureStored / Math.max(1, selectedCity.cultureNeeded)) * 100))}%`, background: 'var(--culture)' }} />
                       </div>
                     </div>
-                    <div className="ctx-sub tabular" style={{ fontSize: 12 }}>
-                      ⚒ Пр. +{selectedCity.netProduction} · 💰 Зол. +{selectedCity.netGold} · 🧪 Нау. +{selectedCity.netScience}
+                    <div className="ctx-stat-row tabular" style={{ paddingTop: 2 }}>
+                      <span className="ctx-stat-chip"><Icon name="production" size={13} /> +{selectedCity.netProduction}</span>
+                      <span className="ctx-stat-chip" style={{ color: 'var(--gold-bright)' }}><Icon name="gold" size={13} /> +{selectedCity.netGold}</span>
+                      <span className="ctx-stat-chip" style={{ color: 'var(--science-bright)' }}><Icon name="science" size={13} /> +{selectedCity.netScience}</span>
+                      <span className="ctx-stat-chip" style={{ color: 'var(--culture-bright)' }}><Icon name="culture" size={13} /> +{selectedCity.netCulture}</span>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
-                      <span className="ctx-sub" style={{ fontSize: 12, flexShrink: 0 }}>Фокус:</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className="ctx-sub" style={{ flexShrink: 0 }}>Фокус:</span>
                       <select
                         className="select"
-                        style={{ flex: 1, minWidth: 0, maxWidth: '100%', fontSize: 12, padding: '3px 6px' }}
+                        style={{ flex: 1, minWidth: 0, fontSize: 12.5, padding: '4px 7px' }}
                         value={selectedCity.profile}
                         title={profileDesc[selectedCity.profile as CityProfileId]}
                         onChange={(e) =>
@@ -305,85 +361,102 @@ export function GameModals({
                         ))}
                       </select>
                     </div>
-                    <div className="ctx-sub" style={{ fontSize: 11 }}>
-                      {profileDesc[selectedCity.profile as CityProfileId]}
-                    </div>
-                    <div className="ctx-sub" style={{ fontSize: 11 }}>
-                      💡 Закройте окно и кликните по своей клетке, чтобы закрепить жителя (зелёная точка — авто, золотая — закреплена).
+                    <div className="ctx-sub" style={{ fontSize: 11.5 }}>
+                      {profileDesc[selectedCity.profile as CityProfileId]}. Чтобы закрепить жителя, закройте окно и выберите клетку на карте.
                     </div>
                   </div>
 
-                  <div className="card-item">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong>Очередь производства ({selectedCity.queue.length}/5)</strong>
-                      <span className="ctx-sub tabular" style={{ fontSize: 11 }}>Казна: 💰 {Math.floor(view.self.gold)}</span>
+                  {/* Right: Flat ruled production queue (NO nested boxes) */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, borderLeft: '1px solid var(--brass-line)', paddingLeft: 14 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                      <strong className="serif" style={{ fontSize: 18 }}>
+                        Очередь ({selectedCity.queue.length}/5)
+                      </strong>
+                      <span className="ctx-stat-chip tabular" style={{ fontSize: 12, color: 'var(--gold-bright)' }}>
+                        <Icon name="gold" size={13} /> {Math.floor(view.self.gold)}
+                      </span>
                     </div>
                     {selectedCity.queue.length === 0 ? (
-                      <div className="card-item" style={{ background: '#132427', borderStyle: 'dashed' }}>
-                        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--gold-bright)' }}>
-                          {selectedCity.autoBuilding
-                            ? `⚙ Авто-стройка: ${selectedCity.autoBuilding.name} (~${selectedCity.autoBuilding.turnsLeft} х.)`
-                            : '⚙ Нет доступных построек — 2 пр. → 1 зол.'}
+                      <div className="ruled-row" style={{ background: 'rgba(196, 162, 98, 0.06)', padding: '8px 10px', borderLeft: '2px solid var(--brass)' }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--gold-bright)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <Icon name="settings" size={14} />
+                          <span>
+                            {selectedCity.autoBuilding
+                              ? `Авто-стройка: ${selectedCity.autoBuilding.name} (~${selectedCity.autoBuilding.turnsLeft} х.)`
+                              : 'Нет доступных построек — 2 пр. → 1 зол.'}
+                          </span>
                         </div>
-                        <div className="ctx-sub" style={{ fontSize: 11 }}>
-                          Выберите любую карточку ниже, чтобы поставить её первой в очередь.
+                        <div className="ctx-sub" style={{ fontSize: 11.5 }}>
+                          Выберите любую позицию ниже, чтобы поставить её первой в очередь.
                         </div>
                       </div>
                     ) : (
-                      selectedCity.queue.map((q, idx) => {
-                        const pct = Math.min(100, Math.round((q.invested / Math.max(1, q.cost)) * 100));
-                        const buyCost = q.cost * GOLD_BUY_MULTIPLIER;
-                        const canRush = (q.kind === 'building' || q.kind === 'unit') && view.self.gold >= buyCost;
-                        return (
-                          <div key={`${q.kind}:${q.refId}:${idx}`} className="card-item" style={{ padding: '6px 8px', gap: 4 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-                              <strong style={{ flex: 1 }}>
-                                {idx + 1}. {q.name}
-                              </strong>
-                              <span className="ctx-sub tabular" style={{ fontSize: 11 }}>{q.turnsLeft} х.</span>
-                              {(q.kind === 'building' || q.kind === 'unit') && (
+                      <div className="ruled-list">
+                        {selectedCity.queue.map((q, idx) => {
+                          const pct = Math.min(100, Math.round((q.invested / Math.max(1, q.cost)) * 100));
+                          const buyCost = q.cost * GOLD_BUY_MULTIPLIER;
+                          const canRush = (q.kind === 'building' || q.kind === 'unit') && view.self.gold >= buyCost;
+                          return (
+                            <div key={`${q.kind}:${q.refId}:${idx}`} className="ruled-row">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12.5 }}>
+                                <strong style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {idx + 1}. {q.name}
+                                </strong>
+                                <span className="ctx-sub tabular" style={{ fontSize: 11.5 }}>{q.turnsLeft} х.</span>
+                                {(q.kind === 'building' || q.kind === 'unit') && (
+                                  <button
+                                    className="btn btn-xs gold"
+                                    disabled={!canRush}
+                                    title={canRush ? 'Купить немедленно за золото' : `Нужно ${buyCost} золота`}
+                                    onClick={() => {
+                                      sfx.coin();
+                                      onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: q.kind, refId: q.refId } } as Omit<Command, 'id' | 'turn'>);
+                                    }}
+                                  >
+                                    <Icon name="gold" size={11} /> {buyCost}
+                                  </button>
+                                )}
                                 <button
-                                  className="btn btn-xs gold"
-                                  disabled={!canRush}
-                                  title={canRush ? 'Купить немедленно за золото' : `Нужно ${buyCost} золота`}
-                                  onClick={() => {
-                                    sfx.coin();
-                                    onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: q.kind, refId: q.refId } } as Omit<Command, 'id' | 'turn'>);
-                                  }}
+                                  className="btn btn-xs"
+                                  disabled={idx === 0}
+                                  aria-label="Выше"
+                                  onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_up', index: idx } as Omit<Command, 'id' | 'turn'>)}
                                 >
-                                  💰 {buyCost}
+                                  <Icon name="arrowUp" size={12} />
                                 </button>
-                              )}
-                              <button
-                                className="btn btn-xs"
-                                disabled={idx === 0}
-                                onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_up', index: idx } as Omit<Command, 'id' | 'turn'>)}
-                              >↑</button>
-                              <button
-                                className="btn btn-xs"
-                                disabled={idx === selectedCity.queue.length - 1}
-                                onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_down', index: idx } as Omit<Command, 'id' | 'turn'>)}
-                              >↓</button>
-                              <button
-                                className="btn btn-xs danger"
-                                onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'remove', index: idx } as Omit<Command, 'id' | 'turn'>)}
-                              >✕</button>
+                                <button
+                                  className="btn btn-xs"
+                                  disabled={idx === selectedCity.queue.length - 1}
+                                  aria-label="Ниже"
+                                  onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_down', index: idx } as Omit<Command, 'id' | 'turn'>)}
+                                >
+                                  <Icon name="arrowDown" size={12} />
+                                </button>
+                                <button
+                                  className="btn btn-xs danger"
+                                  aria-label="Убрать"
+                                  onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'remove', index: idx } as Omit<Command, 'id' | 'turn'>)}
+                                >
+                                  <Icon name="close" size={12} />
+                                </button>
+                              </div>
+                              <div className="hp-bar" style={{ height: 4 }}>
+                                <div style={{ width: `${pct}%`, background: 'var(--amber)' }} />
+                              </div>
+                              <div className="ctx-sub tabular" style={{ fontSize: 10.5 }}>
+                                {Math.floor(q.invested)}/{q.cost} пр. ({pct}%)
+                              </div>
                             </div>
-                            <div className="hp-bar" style={{ height: 5 }}>
-                              <div style={{ width: `${pct}%`, background: '#e5b142' }} />
-                            </div>
-                            <div className="ctx-sub tabular" style={{ fontSize: 10 }}>
-                              Прогресс: {Math.floor(q.invested)}/{q.cost} пр. ({pct}%)
-                            </div>
-                          </div>
-                        );
-                      })
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {/* Underline tab filter bar */}
+                <div className="tab-bar">
+                  <div style={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
                     {([
                       ['all', 'Все'],
                       ['building', 'Постройки'],
@@ -393,19 +466,20 @@ export function GameModals({
                     ] as const).map(([id, label]) => (
                       <button
                         key={id}
-                        className={`btn btn-xs ${cityTab === id ? 'gold' : ''}`}
+                        className={`btn tab ${cityTab === id ? 'active' : ''}`}
                         onClick={() => setCityTab(id)}
                       >
                         {label}
                       </button>
                     ))}
                   </div>
-                  <label className="ctx-sub" style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12 }}>
+                  <label className="ctx-sub" style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12, paddingBottom: 4 }}>
                     <input type="checkbox" checked={onlyAvailable} onChange={(e) => setOnlyAvailable(e.target.checked)} />
                     Только доступные
                   </label>
                 </div>
 
+                {/* Production catalog grid */}
                 <div className="grid-3">
                   {showBuildings && BUILDINGS.filter((b) => {
                     if (selectedCity.buildings.includes(b.id)) return false;
@@ -419,24 +493,28 @@ export function GameModals({
                     const canBuy = view.self.gold >= buyCost && !techMissing && !reqMissing;
                     const isRec = recIds.has(`building:${b.id}`);
                     const disabledReason = techMissing
-                      ? `Нужна технология`
+                      ? 'Нужна технология'
                       : reqMissing
-                        ? `Нужна постройка`
+                        ? 'Нужна постройка'
                         : view.self.gold < buyCost
-                          ? `Для покупки: ещё ${Math.ceil(buyCost - view.self.gold)} зол.`
+                          ? `Ещё ${Math.ceil(buyCost - view.self.gold)} зол.`
                           : '';
                     return (
-                      <div key={b.id} className={`card-item ${isRec ? 'recommended' : ''}`}>
+                      <div key={b.id} className={`tile-option ${isRec ? 'recommended' : ''}`}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
                           <strong style={{ fontSize: 13 }}>{getBuildingDisplayName(b.id, nation)}</strong>
-                          <span className="ctx-sub tabular" style={{ fontSize: 11, color: 'var(--gold-bright)' }}>{turnsFor(b.cost)} х.</span>
+                          <span className="tabular" style={{ fontSize: 11.5, color: 'var(--gold-bright)', fontWeight: 600 }}>{turnsFor(b.cost)} х.</span>
                         </div>
-                        <div className="ctx-sub" style={{ fontSize: 11 }}>{b.effectLabel}</div>
-                        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-                          {isRec && <span className="status-badge gold">★ Совет</span>}
-                          <span className="ctx-sub tabular" style={{ fontSize: 10 }}>{b.cost} пр.</span>
+                        <div className="ctx-sub" style={{ fontSize: 11.5 }}>{b.effectLabel}</div>
+                        <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+                          {isRec && (
+                            <span className="status-badge gold">
+                              <Icon name="capital" size={10} /> Совет
+                            </span>
+                          )}
+                          <span className="ctx-sub tabular" style={{ fontSize: 10.5 }}>{b.cost} пр.</span>
                         </div>
-                        <div style={{ display: 'flex', gap: 4, marginTop: 'auto' }}>
+                        <div style={{ display: 'flex', gap: 5, marginTop: 'auto', paddingTop: 4 }}>
                           <button
                             className="btn btn-xs primary"
                             disabled={!canQueue}
@@ -456,11 +534,11 @@ export function GameModals({
                               onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: 'building', refId: b.id } } as Omit<Command, 'id' | 'turn'>);
                             }}
                           >
-                            💰 {buyCost}
+                            <Icon name="gold" size={11} /> {buyCost}
                           </button>
                         </div>
                         {disabledReason && (techMissing || reqMissing) && (
-                          <div className="ctx-sub" style={{ fontSize: 10, color: '#f08a84' }}>{disabledReason}</div>
+                          <div style={{ fontSize: 10.5, color: 'var(--danger-bright)' }}>{disabledReason}</div>
                         )}
                       </div>
                     );
@@ -484,23 +562,30 @@ export function GameModals({
                       : resMissing
                         ? `Нет ресурса: ${RESOURCES[u.resource!]?.name}`
                         : popMissing
-                          ? 'Для найма нужно нас. ≥ 2'
+                          ? 'Нужно нас. ≥ 2'
                           : '';
                     return (
-                      <div key={u.id} className={`card-item ${isRec ? 'recommended' : ''}`}>
+                      <div key={u.id} className={`tile-option ${isRec ? 'recommended' : ''}`}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                          <strong style={{ fontSize: 13 }}>{u.symbol} {getUnitDisplayName(u.id, nation)}</strong>
-                          <span className="ctx-sub tabular" style={{ fontSize: 11, color: 'var(--gold-bright)' }}>{turnsFor(u.cost)} х.</span>
+                          <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <UnitGlyph type={u.id} size={15} />
+                            <span>{getUnitDisplayName(u.id, nation)}</span>
+                          </strong>
+                          <span className="tabular" style={{ fontSize: 11.5, color: 'var(--gold-bright)', fontWeight: 600 }}>{turnsFor(u.cost)} х.</span>
                         </div>
-                        <div className="ctx-sub" style={{ fontSize: 11 }}>
+                        <div className="ctx-sub" style={{ fontSize: 11.5 }}>
                           {u.civilian ? 'Основать новый город (−1 житель)' : `Сила ${u.ranged > 0 ? `${u.melee}/${u.ranged}` : u.melee} · Ход ${u.moves}`}
                           {u.resource ? ` · ${RESOURCES[u.resource]?.name}` : ''}
                         </div>
-                        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-                          {isRec && <span className="status-badge gold">★ Совет</span>}
-                          <span className="ctx-sub tabular" style={{ fontSize: 10 }}>{u.cost} пр.</span>
+                        <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+                          {isRec && (
+                            <span className="status-badge gold">
+                              <Icon name="capital" size={10} /> Совет
+                            </span>
+                          )}
+                          <span className="ctx-sub tabular" style={{ fontSize: 10.5 }}>{u.cost} пр.</span>
                         </div>
-                        <div style={{ display: 'flex', gap: 4, marginTop: 'auto' }}>
+                        <div style={{ display: 'flex', gap: 5, marginTop: 'auto', paddingTop: 4 }}>
                           <button
                             className="btn btn-xs primary"
                             disabled={!canQueue}
@@ -520,10 +605,10 @@ export function GameModals({
                               onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: 'unit', refId: u.id } } as Omit<Command, 'id' | 'turn'>);
                             }}
                           >
-                            💰 {buyCost}
+                            <Icon name="gold" size={11} /> {buyCost}
                           </button>
                         </div>
-                        {lockText && <div className="ctx-sub" style={{ fontSize: 10, color: '#f08a84' }}>{lockText}</div>}
+                        {lockText && <div style={{ fontSize: 10.5, color: 'var(--danger-bright)' }}>{lockText}</div>}
                       </div>
                     );
                   })}
@@ -531,40 +616,44 @@ export function GameModals({
                   {showWonders && WONDERS.filter((w) => !view.wondersTaken[w.id] && (!onlyAvailable || view.self.era >= w.era)).map((w) => (
                     <button
                       key={w.id}
-                      className="card-item"
-                      style={{ cursor: 'pointer', textAlign: 'left', borderColor: 'var(--gold-bright)' }}
+                      className="tile-option"
+                      style={{ cursor: 'pointer', borderColor: 'var(--gold-bright)' }}
                       disabled={selectedCity.queue.length >= 5 || view.self.era < w.era}
                       onClick={() => {
                         sfx.click();
                         onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'wonder', refId: w.id } } as Omit<Command, 'id' | 'turn'>);
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
-                        <strong style={{ fontSize: 13, color: 'var(--gold-bright)' }}>★ {w.name}</strong>
-                        <span className="ctx-sub tabular" style={{ fontSize: 11 }}>{turnsFor(w.cost)} х.</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+                        <strong style={{ fontSize: 13, color: 'var(--gold-bright)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <Icon name="wonder" size={14} /> {w.name}
+                        </strong>
+                        <span className="ctx-sub tabular" style={{ fontSize: 11.5 }}>{turnsFor(w.cost)} х.</span>
                       </div>
-                      <div className="ctx-sub" style={{ fontSize: 11 }}>{w.effectLabel}</div>
-                      <div className="ctx-sub tabular" style={{ fontSize: 10 }}>Чудо света · {w.cost} пр.</div>
+                      <div className="ctx-sub" style={{ fontSize: 11.5 }}>{w.effectLabel}</div>
+                      <div className="ctx-sub tabular" style={{ fontSize: 10.5 }}>Чудо света · {w.cost} пр.</div>
                     </button>
                   ))}
 
                   {showProjects && PROJECTS.filter((p) => !onlyAvailable || p.techs.every((t) => view.self.techs.includes(t))).map((p) => (
                     <button
                       key={p.id}
-                      className="card-item"
-                      style={{ cursor: 'pointer', textAlign: 'left', borderColor: '#78c8e8' }}
+                      className="tile-option"
+                      style={{ cursor: 'pointer', borderColor: 'var(--science)' }}
                       disabled={selectedCity.queue.length >= 5 || !p.techs.every((t) => view.self.techs.includes(t))}
                       onClick={() => {
                         sfx.click();
                         onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'project', refId: p.id } } as Omit<Command, 'id' | 'turn'>);
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
-                        <strong style={{ fontSize: 13, color: '#78c8e8' }}>◈ {p.name}</strong>
-                        <span className="ctx-sub tabular" style={{ fontSize: 11 }}>{turnsFor(p.cost)} х.</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+                        <strong style={{ fontSize: 13, color: 'var(--science-bright)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <Icon name="project" size={14} /> {p.name}
+                        </strong>
+                        <span className="ctx-sub tabular" style={{ fontSize: 11.5 }}>{turnsFor(p.cost)} х.</span>
                       </div>
-                      <div className="ctx-sub" style={{ fontSize: 11 }}>{p.effectLabel}</div>
-                      <div className="ctx-sub tabular" style={{ fontSize: 10 }}>Проект · {p.cost} пр.</div>
+                      <div className="ctx-sub" style={{ fontSize: 11.5 }}>{p.effectLabel}</div>
+                      <div className="ctx-sub tabular" style={{ fontSize: 10.5 }}>Проект · {p.cost} пр.</div>
                     </button>
                   ))}
                 </div>
@@ -574,21 +663,26 @@ export function GameModals({
 
           {modal === 'empire' && (
             <>
-              <div className="card-item">
-                <div style={{ fontWeight: 700 }}>
-                  {NATION_BY_ID[nation]?.emblem} {NATION_BY_ID[nation]?.name}: {NATION_BY_ID[nation]?.traitName}
-                </div>
-                <div className="ctx-sub">{NATION_BY_ID[nation]?.traitDescription}</div>
-                <div className="ctx-sub tabular" style={{ marginTop: 4 }}>
-                  Счастье: <strong>{view.self.happiness}</strong> (база {view.self.happinessBreakdown.base} + роскошь {view.self.happinessBreakdown.luxuries} + здания {view.self.happinessBreakdown.buildings} + черты {view.self.happinessBreakdown.traits} − нас. {view.self.happinessBreakdown.populationPenalty} − захват {view.self.happinessBreakdown.occupationPenalty})
+              <div className="ruled-section">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  {nationDef && <NationCrest nation={nation} color={nationDef.color} size={28} />}
+                  <div>
+                    <div className="serif" style={{ fontSize: 20, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                      {nationDef?.traitName}
+                    </div>
+                    <div className="ctx-sub">{nationDef?.traitDescription}</div>
+                  </div>
                 </div>
                 <div className="ctx-sub tabular">
-                  Снабжение:{' '}
+                  Счастье: <strong style={{ color: 'var(--text-main)' }}>{view.self.happiness}</strong> (база {view.self.happinessBreakdown.base} + роскошь {view.self.happinessBreakdown.luxuries} + здания {view.self.happinessBreakdown.buildings} + черты {view.self.happinessBreakdown.traits} − нас. {view.self.happinessBreakdown.populationPenalty} − захват {view.self.happinessBreakdown.occupationPenalty})
+                </div>
+                <div className="ctx-stat-row tabular">
+                  <span>Снабжение:</span>
                   {(['iron', 'horses', 'oil'] as ResourceId[]).map((r) => {
                     const s = view.self.supply[r];
                     return (
-                      <span key={r} style={{ marginRight: 10 }}>
-                        {RESOURCES[r].name}: <strong>{s?.available ?? 0}</strong>/{s?.total ?? 0}
+                      <span key={r}>
+                        {RESOURCES[r].name}: <strong style={{ color: 'var(--text-main)' }}>{s?.available ?? 0}</strong>/{s?.total ?? 0}
                       </span>
                     );
                   })}
@@ -611,7 +705,7 @@ export function GameModals({
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Город</th><th>Нас.</th><th>Еда</th><th>Пр.</th><th>Зол.</th><th>Нау.</th><th>Кул.</th><th>Профиль</th><th>Очередь</th>
+                    <th>Город</th><th>Нас.</th><th>Еда</th><th>Пр.</th><th>Зол.</th><th>Нау.</th><th>Кул.</th><th>Профиль</th><th>Строится</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -626,7 +720,8 @@ export function GameModals({
                             onClose();
                           }}
                         >
-                          {c.originalCapitalOf ? '★ ' : ''}{c.name}
+                          {c.originalCapitalOf && <Icon name="capital" size={11} style={{ color: 'var(--gold-bright)' }} />}
+                          <span>{c.name}</span>
                         </button>
                       </td>
                       <td className="tabular">{c.population}</td>
@@ -636,7 +731,7 @@ export function GameModals({
                       <td className="tabular">+{c.netScience}</td>
                       <td className="tabular">+{c.netCulture}</td>
                       <td>{CITY_PROFILES.find((p) => p.id === c.profile)?.name ?? c.profile}</td>
-                      <td>{c.queue[0]?.name ?? c.autoBuilding?.name ?? '—'}</td>
+                      <td className="ctx-sub">{c.queue[0]?.name ?? c.autoBuilding?.name ?? '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -650,63 +745,80 @@ export function GameModals({
                 <tr><th>Отряд</th><th>HP</th><th>Сила</th><th>Ход</th><th>XP</th><th>Статус</th><th>Действие</th></tr>
               </thead>
               <tbody>
-                {view.units.filter((u) => u.owner === view.mySeatId).map((u) => {
-                  const status = u.promotionsReady > 0
-                    ? `▲ Повышение (${u.promotionsReady})`
-                    : u.fortified
-                      ? `⛨ +${u.fortifiedTurns >= 2 ? 40 : 20}%`
-                      : u.autoExplore
-                        ? '🧭 Авторазв.'
-                        : u.moves > 0 && !u.skipped
-                          ? 'Свободен'
-                          : 'Готов';
-                  return (
-                    <tr key={u.id}>
-                      <td>{u.displayName}</td>
-                      <td className="tabular">{u.hp}/100</td>
-                      <td className="tabular">{u.ranged > 0 ? `${u.melee}/${u.ranged}` : u.melee}</td>
-                      <td className="tabular">{u.moves}/{u.maxMoves}</td>
-                      <td className="tabular">{u.civilian ? '—' : u.nextPromoXp > 0 ? `${u.xp}/${u.nextPromoXp}` : `${u.xp}`}</td>
-                      <td style={{ color: u.promotionsReady > 0 ? 'var(--gold-bright)' : undefined }}>{status}</td>
-                      <td>
-                        <button
-                          className={`btn btn-xs ${u.promotionsReady > 0 ? 'gold' : ''}`}
-                          onClick={() => {
-                            onSelectUnit(u.id);
-                            onJumpTo([u.q, u.r]);
-                            onClose();
-                          }}
-                        >
-                          {u.promotionsReady > 0 ? 'Повысить' : 'Перейти'}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {view.units.filter((u) => u.owner === view.mySeatId).map((u) => (
+                  <tr key={u.id}>
+                    <td>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <UnitGlyph type={u.type} size={15} />
+                        {u.displayName}
+                      </span>
+                    </td>
+                    <td className="tabular">{u.hp}/100</td>
+                    <td className="tabular">{u.ranged > 0 ? `${u.melee}/${u.ranged}` : u.melee}</td>
+                    <td className="tabular">{u.moves}/{u.maxMoves}</td>
+                    <td className="tabular">{u.civilian ? '—' : u.nextPromoXp > 0 ? `${u.xp}/${u.nextPromoXp}` : `${u.xp}`}</td>
+                    <td>
+                      {u.promotionsReady > 0 ? (
+                        <span className="status-badge gold"><Icon name="promote" size={11} /> Повышение ({u.promotionsReady})</span>
+                      ) : u.fortified ? (
+                        <span className="status-badge"><Icon name="shield" size={11} /> +{u.fortifiedTurns >= 2 ? 40 : 20}%</span>
+                      ) : u.autoExplore ? (
+                        <span className="status-badge info"><Icon name="compass" size={11} /> Авторазв.</span>
+                      ) : u.moves > 0 && !u.skipped ? (
+                        <span className="status-badge ready">Свободен</span>
+                      ) : (
+                        <span className="status-badge muted">Готов</span>
+                      )}
+                    </td>
+                    <td>
+                      <button
+                        className={`btn btn-xs ${u.promotionsReady > 0 ? 'gold' : ''}`}
+                        onClick={() => {
+                          onSelectUnit(u.id);
+                          onJumpTo([u.q, u.r]);
+                          onClose();
+                        }}
+                      >
+                        {u.promotionsReady > 0 ? 'Повысить' : 'Перейти'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           )}
 
           {modal === 'diplomacy' && (
             <>
-              <div className="grid-2">
+              <div className="ruled-list">
                 {view.seats.filter((s) => s.id !== view.mySeatId).map((s) => {
                   const n = NATION_BY_ID[s.nation as NationId];
                   return (
-                    <div key={s.id} className="card-item">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <strong>
-                          <span style={{ color: n?.color }}>●</span> {n?.name ?? s.nation} ({s.displayName})
-                        </strong>
-                        <span className="ctx-sub">
-                          {!s.alive ? 'Выбыл' : !s.met ? 'Не встречен' : s.relation === 'war' ? '⚔ Война' : 'Мир'}
-                        </span>
-                      </div>
-                      <div className="ctx-sub tabular">
-                        Городов: {s.cityCount} · Очки: {s.score} · {s.controller === 'bot' ? 'Бот' : s.connected ? 'В сети' : 'Не в сети'}
+                    <div key={s.id} className="ruled-row" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <NationCrest nation={s.nation as NationId} color={n?.color ?? '#c4a262'} size={26} />
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span>{n?.name ?? s.nation} <span className="ctx-sub" style={{ fontWeight: 400 }}>({s.displayName})</span></span>
+                            {!s.alive ? (
+                              <span className="status-badge muted">Выбыл</span>
+                            ) : !s.met ? (
+                              <span className="status-badge muted">Не встречен</span>
+                            ) : s.relation === 'war' ? (
+                              <span className="status-badge" style={{ borderColor: 'var(--danger)', color: 'var(--danger-bright)' }}>
+                                <Icon name="war" size={11} /> Война
+                              </span>
+                            ) : (
+                              <span className="status-badge ready">Мир</span>
+                            )}
+                          </div>
+                          <div className="ctx-sub tabular" style={{ fontSize: 11.5 }}>
+                            Городов: {s.cityCount} · Очки: {s.score} · {s.controller === 'bot' ? 'Бот' : s.connected ? 'В сети' : 'Не в сети'}
+                          </div>
+                        </div>
                       </div>
                       {s.alive && s.met && (
-                        <div className="ctx-actions">
+                        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                           {s.relation === 'peace' ? (
                             <>
                               <button
@@ -741,7 +853,7 @@ export function GameModals({
                                 </>
                               ) : (
                                 <button className="btn btn-xs danger" onClick={() => setWarConfirmSeat(s.id)}>
-                                  Объявить войну
+                                  <Icon name="war" size={12} /> Война
                                 </button>
                               )}
                             </>
@@ -750,7 +862,7 @@ export function GameModals({
                               className="btn btn-xs primary"
                               onClick={() => onSend({ type: 'PEACE', targetSeat: s.id } as Omit<Command, 'id' | 'turn'>)}
                             >
-                              Предложить мир
+                              <Icon name="peace" size={12} /> Предложить мир
                             </button>
                           )}
                         </div>
@@ -761,36 +873,39 @@ export function GameModals({
               </div>
 
               {view.deals.filter((d) => d.state === 'pending' || d.state === 'active').length > 0 && (
-                <div className="card-item">
-                  <strong>Сделки</strong>
-                  {view.deals.filter((d) => d.state === 'pending' || d.state === 'active').map((d) => {
-                    const otherId = d.fromSeat === view.mySeatId ? d.toSeat : d.fromSeat;
-                    const other = seatMap.get(otherId);
-                    const incoming = d.toSeat === view.mySeatId && d.state === 'pending';
-                    return (
-                      <div key={d.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13 }}>
-                        <span>
-                          {d.kind} с {other?.displayName ?? otherId} ({d.state === 'active' ? `активна до х.${d.expiresAfterTurn}` : 'ожидает'})
-                        </span>
-                        {incoming && (
-                          <div style={{ display: 'flex', gap: 4 }}>
-                            <button
-                              className="btn btn-xs primary"
-                              onClick={() => onSend({ type: 'DEAL', action: 'accept', dealId: d.id } as Omit<Command, 'id' | 'turn'>)}
-                            >
-                              Принять
-                            </button>
-                            <button
-                              className="btn btn-xs danger"
-                              onClick={() => onSend({ type: 'DEAL', action: 'reject', dealId: d.id } as Omit<Command, 'id' | 'turn'>)}
-                            >
-                              Отклонить
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                <div className="ruled-section">
+                  <div className="section-heading"><span>Сделки</span></div>
+                  <div className="ruled-list">
+                    {view.deals.filter((d) => d.state === 'pending' || d.state === 'active').map((d) => {
+                      const otherId = d.fromSeat === view.mySeatId ? d.toSeat : d.fromSeat;
+                      const other = seatMap.get(otherId);
+                      const incoming = d.toSeat === view.mySeatId && d.state === 'pending';
+                      return (
+                        <div key={d.id} className="ruled-row" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <span>
+                            {d.kind} с <strong>{other?.displayName ?? otherId}</strong>{' '}
+                            <span className="ctx-sub">({d.state === 'active' ? `до х.${d.expiresAfterTurn}` : 'ожидает'})</span>
+                          </span>
+                          {incoming && (
+                            <div style={{ display: 'flex', gap: 5 }}>
+                              <button
+                                className="btn btn-xs primary"
+                                onClick={() => onSend({ type: 'DEAL', action: 'accept', dealId: d.id } as Omit<Command, 'id' | 'turn'>)}
+                              >
+                                Принять
+                              </button>
+                              <button
+                                className="btn btn-xs danger"
+                                onClick={() => onSend({ type: 'DEAL', action: 'reject', dealId: d.id } as Omit<Command, 'id' | 'turn'>)}
+                              >
+                                Отклонить
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </>
@@ -798,48 +913,63 @@ export function GameModals({
 
           {modal === 'victory' && (
             <>
-              <div className="grid-3">
-                <div className="card-item">
-                  <strong>Наука</strong>
-                  <div className="ctx-sub">Космодром: {view.self.spaceportCityId ? '✓' : '—'}</div>
-                  <div className="ctx-sub">Модули: {view.self.modulesDone.length}/3</div>
+              <div className="grid-3 ruled-section">
+                <div className="tile-option">
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--science-bright)' }}>
+                    <Icon name="science" size={14} /> Наука
+                  </strong>
+                  <div className="ctx-sub">Космодром: {view.self.spaceportCityId ? 'Построен' : '—'}</div>
+                  <div className="ctx-sub tabular">Модули: {view.self.modulesDone.length}/3</div>
                 </div>
-                <div className="card-item">
-                  <strong>Культура</strong>
-                  <div className="ctx-sub">Ветки: {view.seats.find((s) => s.id === view.mySeatId)?.branchesDone ?? 0}/2</div>
-                  <div className="ctx-sub">Выставка: {view.self.worldFairCityId ? '✓' : '—'}</div>
+                <div className="tile-option">
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--culture-bright)' }}>
+                    <Icon name="culture" size={14} /> Культура
+                  </strong>
+                  <div className="ctx-sub tabular">Ветки: {view.seats.find((s) => s.id === view.mySeatId)?.branchesDone ?? 0}/2</div>
+                  <div className="ctx-sub">Выставка: {view.self.worldFairCityId ? 'Построена' : '—'}</div>
                 </div>
-                <div className="card-item">
-                  <strong>Завоевание</strong>
-                  <div className="ctx-sub">
+                <div className="tile-option">
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--danger-bright)' }}>
+                    <Icon name="war" size={14} /> Завоевание
+                  </strong>
+                  <div className="ctx-sub tabular">
                     Столицы: {view.seats.find((s) => s.id === view.mySeatId)?.capitalsHeld ?? 0}/
                     {Math.floor(view.seats.length / 2) + 1}
                   </div>
                 </div>
               </div>
 
-              <div className="grid-2">
-                <div className="card-item">
-                  <strong>Чудеса света</strong>
-                  {WONDERS.map((w) => {
-                    const taken = view.wondersTaken[w.id];
-                    return (
-                      <div key={w.id} className="ctx-sub">
-                        ★ {w.name}: {taken ? `${taken.cityName}` : 'свободно'}
-                      </div>
-                    );
-                  })}
+              <div className="grid-2 ruled-section">
+                <div>
+                  <div className="section-heading"><span>Чудеса света</span></div>
+                  <div className="ruled-list">
+                    {WONDERS.map((w) => {
+                      const taken = view.wondersTaken[w.id];
+                      return (
+                        <div key={w.id} className="ruled-row" style={{ flexDirection: 'row', justifyContent: 'space-between', fontSize: 12.5 }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <Icon name="wonder" size={13} style={{ color: 'var(--gold-bright)' }} />
+                            {w.name}
+                          </span>
+                          <span className="ctx-sub">{taken ? taken.cityName : 'свободно'}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="card-item">
-                  <strong>Великие люди</strong>
-                  {Object.values(GREAT_PEOPLE).map((gp) => {
-                    const taken = view.greatPeopleTaken[gp.id];
-                    return (
-                      <div key={gp.id} className="ctx-sub">
-                        {gp.name} ({gp.condition}): {taken ? NATION_BY_ID[taken.nation as NationId]?.name : 'свободен'}
-                      </div>
-                    );
-                  })}
+                <div>
+                  <div className="section-heading"><span>Великие люди</span></div>
+                  <div className="ruled-list">
+                    {Object.values(GREAT_PEOPLE).map((gp) => {
+                      const taken = view.greatPeopleTaken[gp.id];
+                      return (
+                        <div key={gp.id} className="ruled-row" style={{ flexDirection: 'row', justifyContent: 'space-between', fontSize: 12.5 }}>
+                          <span>{gp.name} <span className="ctx-sub">({gp.condition})</span></span>
+                          <span className="ctx-sub">{taken ? NATION_BY_ID[taken.nation as NationId]?.name : 'свободен'}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
@@ -852,7 +982,7 @@ export function GameModals({
                       <td className="tabular">{s.cityCount}</td>
                       <td className="tabular">{s.capitalsHeld}</td>
                       <td className="tabular">{s.techCount}</td>
-                      <td className="tabular">{s.score}</td>
+                      <td className="tabular"><strong>{s.score}</strong></td>
                     </tr>
                   ))}
                 </tbody>
@@ -863,13 +993,13 @@ export function GameModals({
           {modal === 'chat' && (
             <>
               <div className="chat-log">
-                {view.feed.slice(-18).map((ev) => (
+                {view.feed.slice(-24).map((ev) => (
                   <div key={ev.id} className="ctx-sub" style={{ fontSize: 12 }}>
-                    <span style={{ color: 'var(--gold-bright)' }}>[х.{ev.turn}]</span> {ev.text}
+                    <span className="tabular" style={{ color: 'var(--gold-bright)', fontWeight: 600 }}>[х.{ev.turn}]</span> {ev.text}
                   </div>
                 ))}
                 {view.chat.map((m) => (
-                  <div key={m.id} style={{ fontSize: 13 }}>
+                  <div key={m.id} style={{ fontSize: 12.5 }}>
                     <strong>{seatMap.get(m.fromSeat)?.displayName ?? m.fromSeat}</strong>
                     {m.channel === 'private' ? ' (лично)' : ''}: {m.text}
                   </div>
@@ -922,8 +1052,8 @@ export function GameModals({
                 <input type="checkbox" checked={soundEnabled} onChange={(e) => onToggleSound(e.target.checked)} />
                 Звуковые эффекты (Web Audio)
               </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span>Масштаб HUD: {Math.round(hudScale * 100)}%</span>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="tabular">Масштаб HUD: {Math.round(hudScale * 100)}%</span>
                 <input
                   type="range"
                   min={0.9}
@@ -949,11 +1079,11 @@ export function GameModals({
                 </button>
               </div>
               {view.hostSeatId === view.mySeatId && (
-                <div className="card-item">
-                  <strong>Таймер (со следующего хода)</strong>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <label className="ctx-sub">1–{Math.ceil(view.maxTurns / 2)}: <input className="input" style={{ width: 64 }} type="number" min={15} max={300} value={firstHalf} onChange={(e) => setFirstHalf(Number(e.target.value))} /></label>
-                    <label className="ctx-sub">{Math.ceil(view.maxTurns / 2) + 1}–{view.maxTurns}: <input className="input" style={{ width: 64 }} type="number" min={15} max={300} value={secondHalf} onChange={(e) => setSecondHalf(Number(e.target.value))} /></label>
+                <div className="ruled-section" style={{ borderTop: '1px solid var(--brass-line)', paddingTop: 10 }}>
+                  <div className="section-heading"><span>Таймер (со следующего хода)</span></div>
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <label className="ctx-sub tabular">1–{Math.ceil(view.maxTurns / 2)}: <input className="input" style={{ width: 64 }} type="number" min={15} max={300} value={firstHalf} onChange={(e) => setFirstHalf(Number(e.target.value))} /></label>
+                    <label className="ctx-sub tabular">{Math.ceil(view.maxTurns / 2) + 1}–{view.maxTurns}: <input className="input" style={{ width: 64 }} type="number" min={15} max={300} value={secondHalf} onChange={(e) => setSecondHalf(Number(e.target.value))} /></label>
                     <button
                       className="btn btn-xs gold"
                       onClick={() => onSend({ type: 'TIMER', firstHalfSec: firstHalf, secondHalfSec: secondHalf } as Omit<Command, 'id' | 'turn'>)}
@@ -971,24 +1101,26 @@ export function GameModals({
 
           {modal === 'help' && (
             <>
-              <div className="card-item">
-                <strong>Механики «Века» (120 ходов · в стиле Civilization V)</strong>
-                <div className="ctx-sub">• <strong>Древние руины</strong>: дают золото, культуру, науку, нового жителя или опыт.</div>
-                <div className="ctx-sub">• <strong>Золотой век</strong>: избыточное счастье копится и даёт 10 ходов (+20% пр./кул., +1 зол. с золотых клеток; Персии 14 х.).</div>
-                <div className="ctx-sub">• <strong>Фланги и укрепление</strong>: +10% атаки за каждого союзника рядом с врагом; укрепление даёт +20% (на 2-й ход +40%) защиты и ускоренное лечение.</div>
-                <div className="ctx-sub">• <strong>Опыт и повышения</strong>: на 10/25/45/70 XP доступны «Штурм» (+15% атаки), «Окопы» (+15% защиты) или «Полевое лечение» (+50 HP).</div>
-                <div className="ctx-sub">• <strong>Зона контроля (ZoC)</strong>: переход между клетками рядом с врагом тратит остаток движения.</div>
-                <div className="ctx-sub">• <strong>Покупка за золото</strong>: здания и отряды в городе можно мгновенно купить за 3× их цены в производстве.</div>
-                <div className="ctx-sub">• <strong>Обстрел с города</strong>: выберите город и нажмите «🎯 Выстрел» (или ПКМ по врагу в радиусе 2).</div>
-                <div className="ctx-sub">• <strong>Жители и клетки</strong>: при выбранном городе кликните по своей клетке, чтобы закрепить или открепить жителя.</div>
+              <div className="ruled-section">
+                <div className="section-heading"><span>Механики партии</span></div>
+                <div className="ruled-list">
+                  <div className="ruled-row"><strong>Древние руины и туман войны:</strong> <span className="ctx-sub">Руины дают золото, культуру, науку, жителя или опыт. События руин и боёв скрыты туманом войны и не раскрывают координаты соперникам.</span></div>
+                  <div className="ruled-row"><strong>Золотой век:</strong> <span className="ctx-sub">Избыточное счастье копится и даёт 10 ходов (+20% пр./кул., +1 зол. с золотых клеток; Персии — 14 ходов).</span></div>
+                  <div className="ruled-row"><strong>Фланги и укрепление:</strong> <span className="ctx-sub">+10% атаки за каждого союзника рядом с врагом; укрепление даёт +20% (на 2-й ход +40%) защиты и ускоренное лечение.</span></div>
+                  <div className="ruled-row"><strong>Опыт и повышения:</strong> <span className="ctx-sub">На 10/25/45/70 XP доступны «Штурм» (+15% атаки), «Окопы» (+15% защиты) или «Полевое лечение» (+50 HP).</span></div>
+                  <div className="ruled-row"><strong>Обстрел с города и покупка:</strong> <span className="ctx-sub">Выберите город и нажмите кнопку «Выстрел» (или ПКМ по врагу в радиусе 2). Постройки и отряды можно купить мгновенно за 3× стоимости производства.</span></div>
+                  <div className="ruled-row"><strong>Летопись и уведомления:</strong> <span className="ctx-sub">Круглые медальоны справа ведут к событию или нужному окну. Колокольчик в правом верхнем углу открывает полный журнал по ходам.</span></div>
+                </div>
               </div>
-              <div className="card-item">
-                <strong>Управление и горячие клавиши</strong>
-                <div className="ctx-sub">• <strong>ЛКМ</strong> — выбрать / перетащить карту / выстрел города · <strong>Колесо</strong> — масштаб к курсору</div>
-                <div className="ctx-sub">• <strong>ПКМ</strong> — атаковать, выстрелить городом или пройти по маршруту с расчётом ходов</div>
-                <div className="ctx-sub">• <strong>Tab</strong> — следующий свободный отряд · <strong>Space</strong> — центрировать выбор</div>
-                <div className="ctx-sub">• <strong>F / H</strong> — укрепить / лечить · <strong>E</strong> — авторазведка · <strong>B</strong> — основать город · <strong>S</strong> — пропустить · <strong>U</strong> — улучшить</div>
-                <div className="ctx-sub">• <strong>Enter</strong> — готовность (вне полей ввода) · <strong>Esc</strong> — отменить прицел / закрыть окно / снять выбор</div>
+              <div className="ruled-section">
+                <div className="section-heading"><span>Горячие клавиши</span></div>
+                <div className="ruled-list">
+                  <div className="ruled-row"><span><span className="kbd">ЛКМ</span> выбрать / перетащить карту / выстрел города · <span className="kbd">Колесо</span> масштаб</span></div>
+                  <div className="ruled-row"><span><span className="kbd">ПКМ</span> атаковать, выстрелить городом или пройти по маршруту</span></div>
+                  <div className="ruled-row"><span><span className="kbd">Tab</span> следующий свободный отряд · <span className="kbd">Space</span> центрировать выбор</span></div>
+                  <div className="ruled-row"><span><span className="kbd">F</span> укрепить · <span className="kbd">H</span> лечить · <span className="kbd">E</span> авторазведка · <span className="kbd">B</span> основать город · <span className="kbd">S</span> пропустить · <span className="kbd">U</span> улучшить</span></div>
+                  <div className="ruled-row"><span><span className="kbd">Enter</span> готовность · <span className="kbd">Esc</span> отмена прицела / закрыть окно / снять выбор</span></div>
+                </div>
               </div>
             </>
           )}

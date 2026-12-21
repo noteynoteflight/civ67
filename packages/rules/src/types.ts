@@ -184,6 +184,11 @@ export interface MatchConfig {
   mapHeight?: number;
 }
 
+export interface FeedRecord extends FeedEntryView {
+  /** Internal visibility scope: undefined = public event; array = only listed seat IDs (or observers). Never sent on wire. */
+  audience?: string[];
+}
+
 export interface MatchState {
   id: string;
   rulesVersion: number;
@@ -215,7 +220,7 @@ export interface MatchState {
   wondersTaken: Record<string, { owner: string; cityName: string }>;
   greatPeopleTaken: Record<string, { owner: string; nation: string }>;
   techsAtTurnStart: Record<string, TechId[]>;
-  feed: FeedEntryView[];
+  feed: FeedRecord[];
   chat: ChatMessageView[];
   commandLog: Record<string, { hash: string; receipt: Receipt }>; // key `${seatId}:${cmdId}`
   result?: {
@@ -228,6 +233,6 @@ export interface MatchState {
 export interface ApplyResult {
   state: MatchState;
   receipt: Receipt;
-  events: FeedEntryView[];
+  events: FeedRecord[];
   turnClosed?: boolean;
 }

@@ -14,7 +14,9 @@ import {
   applyCommand,
   closeTurn,
   createMatch,
+  filterEventsForSeat,
   projectView,
+  type FeedRecord,
   type MatchState,
 } from '@veka/rules';
 import type { VekaDatabase } from '../persistence/db.js';
@@ -587,12 +589,13 @@ export class RoomManager {
     }
   }
 
-  private broadcastPatch(room: RoomInternal, events?: FeedEntryView[]): void {
+  private broadcastPatch(room: RoomInternal, events?: FeedRecord[]): void {
     if (!room.state) return;
     const now = Date.now();
     for (const [sid, ws] of room.sockets.entries()) {
       const view = projectView(room.state, sid, now);
-      sendJson(ws, { kind: 'PATCH', seq: view.seq, view, ...(events && events.length > 0 ? { events } : {}) });
+      const safeEvents = events && events.length > 0 ? filterEventsForSeat(room.state, sid, events) : [];
+      sendJson(ws, { kind: 'PATCH', seq: view.seq, view, ...(safeEvents.length > 0 ? { events: safeEvents } : {}) });
     }
   }
 

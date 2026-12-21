@@ -5,7 +5,6 @@ import {
   NATION_BY_ID,
   RESOURCES,
   TERRAINS,
-  UNIT_TYPES,
   type NationId,
   type ResourceId,
   type TerrainId,
@@ -102,9 +101,10 @@ interface Props {
   onTileHover: (coord: Coord | null) => void;
 }
 
-const FOG_HIDDEN_HEX = '#162226';
-const FOG_HIDDEN_INT = 0x162226;
+const FOG_HIDDEN_HEX = '#0f1619';
+const FOG_HIDDEN_INT = 0x0f1619;
 const FOG_EXPLORED_ALPHA = 0.48;
+const MAP_FONT = '"IBM Plex Sans", system-ui, sans-serif';
 
 // Pointy-top hex corners start at -30° (right-top), going clockwise:
 // edge 0: E (-30°→30°), edge 1: SE (30°→90°), edge 2: SW (90°→150°),
@@ -112,6 +112,180 @@ const FOG_EXPLORED_ALPHA = 0.48;
 function axialDirToEdge(d: number): number {
   const map = [0, 5, 4, 3, 2, 1];
   return map[d] ?? 0;
+}
+
+function drawVectorStar(ctx: CanvasRenderingContext2D, cx: number, cy: number, outerR: number, innerR: number, color: string) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const px = cx + Math.cos(a) * r;
+    const py = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawCrosshairVector(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.65, 0, Math.PI * 2);
+  ctx.moveTo(cx - r, cy);
+  ctx.lineTo(cx - r * 0.35, cy);
+  ctx.moveTo(cx + r * 0.35, cy);
+  ctx.lineTo(cx + r, cy);
+  ctx.moveTo(cx, cy - r);
+  ctx.lineTo(cx, cy - r * 0.35);
+  ctx.moveTo(cx, cy + r * 0.35);
+  ctx.lineTo(cx, cy + r);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawUnitVectorGlyph(ctx: CanvasRenderingContext2D, type: string, x: number, y: number, color = '#efe8d6') {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.7;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  switch (type) {
+    case 'settler':
+      ctx.moveTo(x - 6, y + 4.5);
+      ctx.lineTo(x + 6, y + 4.5);
+      ctx.moveTo(x - 4.8, y + 4.5);
+      ctx.lineTo(x, y - 3.2);
+      ctx.lineTo(x + 4.8, y + 4.5);
+      ctx.moveTo(x, y - 3.2);
+      ctx.lineTo(x, y - 6.8);
+      ctx.lineTo(x + 3.8, y - 5.2);
+      ctx.lineTo(x, y - 3.8);
+      ctx.stroke();
+      break;
+    case 'scout':
+      ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x + 3.2, y - 3.2);
+      ctx.lineTo(x + 0.8, y + 1.4);
+      ctx.lineTo(x - 3.2, y + 3.2);
+      ctx.lineTo(x - 0.8, y - 1.4);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    case 'warrior':
+      ctx.moveTo(x - 5.5, y + 5.5);
+      ctx.lineTo(x + 5, y - 5);
+      ctx.moveTo(x + 2, y - 5.5);
+      ctx.lineTo(x + 5.5, y - 5.5);
+      ctx.lineTo(x + 5.5, y - 2);
+      ctx.moveTo(x + 5.5, y + 5.5);
+      ctx.lineTo(x - 5, y - 5);
+      ctx.moveTo(x - 5.5, y - 2);
+      ctx.lineTo(x - 5.5, y - 5.5);
+      ctx.lineTo(x - 2, y - 5.5);
+      ctx.stroke();
+      break;
+    case 'archer':
+      ctx.arc(x - 2.5, y, 6.2, -Math.PI * 0.44, Math.PI * 0.44);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - 1.5, y - 5.9);
+      ctx.lineTo(x - 1.5, y + 5.9);
+      ctx.moveTo(x - 5.5, y);
+      ctx.lineTo(x + 6, y);
+      ctx.moveTo(x + 3.2, y - 2.6);
+      ctx.lineTo(x + 6.2, y);
+      ctx.lineTo(x + 3.2, y + 2.6);
+      ctx.stroke();
+      break;
+    case 'swordsman':
+      ctx.moveTo(x, y - 6.8);
+      ctx.lineTo(x, y + 4);
+      ctx.moveTo(x - 4, y + 2);
+      ctx.lineTo(x + 4, y + 2);
+      ctx.moveTo(x, y + 4);
+      ctx.lineTo(x, y + 6.8);
+      ctx.stroke();
+      break;
+    case 'ship':
+      ctx.moveTo(x - 6.5, y + 2);
+      ctx.lineTo(x + 6.5, y + 2);
+      ctx.lineTo(x + 4.2, y + 5.5);
+      ctx.lineTo(x - 4.2, y + 5.5);
+      ctx.closePath();
+      ctx.moveTo(x, y + 2);
+      ctx.lineTo(x, y - 6);
+      ctx.moveTo(x, y - 5.2);
+      ctx.quadraticCurveTo(x + 5.5, y - 2.5, x + 5.2, y + 0.5);
+      ctx.lineTo(x, y + 0.5);
+      ctx.stroke();
+      break;
+    case 'cavalry':
+      ctx.moveTo(x - 5, y + 5.5);
+      ctx.lineTo(x - 4, y - 0.5);
+      ctx.lineTo(x + 0.5, y - 5.5);
+      ctx.lineTo(x + 4.8, y - 2.2);
+      ctx.lineTo(x + 2, y + 0.2);
+      ctx.lineTo(x + 4.2, y + 5.5);
+      ctx.stroke();
+      break;
+    case 'catapult':
+      ctx.moveTo(x - 6, y + 2.5);
+      ctx.lineTo(x + 6, y + 2.5);
+      ctx.moveTo(x + 2.5, y + 2.5);
+      ctx.lineTo(x - 3.5, y - 5);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x - 4, y + 4.2, 1.8, 0, Math.PI * 2);
+      ctx.arc(x + 4, y + 4.2, 1.8, 0, Math.PI * 2);
+      ctx.arc(x - 4.2, y - 5.5, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'infantry':
+      ctx.moveTo(x - 5.5, y + 5.5);
+      ctx.lineTo(x + 5.5, y - 5.5);
+      ctx.moveTo(x + 3.2, y - 5.8);
+      ctx.lineTo(x + 5.8, y - 3.2);
+      ctx.moveTo(x - 5, y + 1.5);
+      ctx.lineTo(x - 1.5, y + 5);
+      ctx.stroke();
+      break;
+    case 'artillery':
+      ctx.lineWidth = 2.4;
+      ctx.moveTo(x - 2, y + 2);
+      ctx.lineTo(x + 6.2, y - 4.8);
+      ctx.stroke();
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(x - 2.6, y + 3.4, 3, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case 'tank':
+      ctx.roundRect(x - 6.8, y + 0.5, 13.6, 4.6, 2.2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - 3.8, y + 0.5);
+      ctx.lineTo(x - 2.5, y - 3.5);
+      ctx.lineTo(x + 2.6, y - 3.5);
+      ctx.lineTo(x + 3.8, y + 0.5);
+      ctx.moveTo(x + 2.6, y - 1.8);
+      ctx.lineTo(x + 7.2, y - 1.8);
+      ctx.stroke();
+      break;
+    default:
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+  }
+  ctx.restore();
 }
 
 export function HexMapCanvas({
@@ -307,7 +481,7 @@ function Canvas2DHexMap({
         popupsRef.current.push({ x: curPos.x, y: curPos.y - 18, text: `+${u.hp - pu.hp} HP`, color: '#70e088', startTime: now, duration: 1300 });
       }
       if (u.owner === view.mySeatId && u.promotionsReady > pu.promotionsReady) {
-        popupsRef.current.push({ x: curPos.x, y: curPos.y - 28, text: '▲ Повышение!', color: '#ffe07a', startTime: now, duration: 1700 });
+        popupsRef.current.push({ x: curPos.x, y: curPos.y - 28, text: 'Повышение', color: '#dfc282', startTime: now, duration: 1700 });
       }
     }
 
@@ -315,8 +489,8 @@ function Canvas2DHexMap({
     for (const pu of prev.units) {
       if (!curUnitsById.has(pu.id)) {
         const pos = axialToPixel(pu.q, pu.r);
-        flashesRef.current.push({ x: pos.x, y: pos.y, color: '#ff524a', startTime: now, duration: 500 });
-        popupsRef.current.push({ x: pos.x, y: pos.y - 16, text: '✕ Уничтожен', color: '#ff8a84', startTime: now, duration: 1400 });
+        flashesRef.current.push({ x: pos.x, y: pos.y, color: '#c85a53', startTime: now, duration: 500 });
+        popupsRef.current.push({ x: pos.x, y: pos.y - 16, text: 'Уничтожен', color: '#eb8a83', startTime: now, duration: 1400 });
         shakeRef.current = { startTime: now, amp: 3.8 };
       }
     }
@@ -328,20 +502,20 @@ function Canvas2DHexMap({
       const prevTile = prevCities.get(c.id);
       const pos = axialToPixel(tile.q, tile.r);
       if (!prevTile?.city) {
-        flashesRef.current.push({ x: pos.x, y: pos.y, color: '#f5d47a', startTime: now, duration: 650 });
+        flashesRef.current.push({ x: pos.x, y: pos.y, color: '#dfc282', startTime: now, duration: 650 });
         if (c.owner === view.mySeatId) {
-          popupsRef.current.push({ x: pos.x, y: pos.y - 24, text: `★ ${c.name}`, color: '#ffe07a', startTime: now, duration: 1800 });
+          popupsRef.current.push({ x: pos.x, y: pos.y - 24, text: c.name, color: '#dfc282', startTime: now, duration: 1800 });
         }
         continue;
       }
       const pc = prevTile.city;
       if (c.hp < pc.hp) {
-        popupsRef.current.push({ x: pos.x, y: pos.y - 26, text: `${c.hp - pc.hp}`, color: '#ff6b63', startTime: now, duration: 1400 });
-        flashesRef.current.push({ x: pos.x, y: pos.y, color: '#ff6b63', startTime: now, duration: 420 });
+        popupsRef.current.push({ x: pos.x, y: pos.y - 26, text: `${c.hp - pc.hp}`, color: '#eb8a83', startTime: now, duration: 1400 });
+        flashesRef.current.push({ x: pos.x, y: pos.y, color: '#c85a53', startTime: now, duration: 420 });
         shakeRef.current = { startTime: now, amp: 3.5 };
       }
       if (c.population > pc.population && c.owner === view.mySeatId) {
-        popupsRef.current.push({ x: pos.x, y: pos.y - 28, text: `▲ Нас. ${c.population}`, color: '#7ee896', startTime: now, duration: 1600 });
+        popupsRef.current.push({ x: pos.x, y: pos.y - 28, text: `+1 житель (${c.population})`, color: '#8ad194', startTime: now, duration: 1600 });
       }
     }
 
@@ -362,7 +536,7 @@ function Canvas2DHexMap({
             fromY: from.y - 4,
             toX: best.x,
             toY: best.y - 4,
-            color: u.ranged > 0 ? '#ffe07a' : '#ff9860',
+            color: u.ranged > 0 ? '#dfc282' : '#d8885a',
             startTime: now,
             duration: 280,
           });
@@ -377,7 +551,6 @@ function Canvas2DHexMap({
       if (!ev.coord) continue;
       const p = axialToPixel(ev.coord[0], ev.coord[1]);
       if (ev.text.includes('обстрелял вражеский отряд')) {
-        // Find nearby own city that could have fired
         const shooter = view.cities.find((c) => hexDist([c.q, c.r], ev.coord!) <= 2);
         if (shooter) {
           const sp = axialToPixel(shooter.q, shooter.r);
@@ -386,16 +559,16 @@ function Canvas2DHexMap({
             fromY: sp.y - 10,
             toX: p.x,
             toY: p.y - 4,
-            color: '#ffb060',
+            color: '#e5a45c',
             startTime: now,
             duration: 320,
           });
         }
       } else if (ev.text.includes('руин')) {
-        popupsRef.current.push({ x: p.x, y: p.y - 26, text: '⚱ Руины!', color: '#ffe599', startTime: now, duration: 1900 });
-        flashesRef.current.push({ x: p.x, y: p.y, color: '#ffe599', startTime: now, duration: 600 });
+        popupsRef.current.push({ x: p.x, y: p.y - 26, text: 'Находка!', color: '#f2dba0', startTime: now, duration: 1900 });
+        flashesRef.current.push({ x: p.x, y: p.y, color: '#dfc282', startTime: now, duration: 600 });
       } else if (ev.text.includes('куплено') || ev.text.includes('нанят')) {
-        popupsRef.current.push({ x: p.x, y: p.y - 30, text: '⚒ Готово!', color: '#f5d47a', startTime: now, duration: 1500 });
+        popupsRef.current.push({ x: p.x, y: p.y - 30, text: 'Готово', color: '#dfc282', startTime: now, duration: 1500 });
       }
     }
 
@@ -589,72 +762,159 @@ function Canvas2DHexMap({
 
           drawHexPath(pts);
           if (tile.state === 'hidden') {
-            ctx.fillStyle = '#1d2b2f';
+            ctx.fillStyle = '#141e22';
             ctx.fill();
-            ctx.strokeStyle = '#152024';
-            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(196, 162, 98, 0.08)';
+            ctx.lineWidth = 0.8;
             ctx.stroke();
+            if (!lowDetail && ((Math.abs(tile.q + tile.r * 2)) % 3 === 0)) {
+              ctx.strokeStyle = 'rgba(196, 162, 98, 0.06)';
+              ctx.lineWidth = 0.7;
+              ctx.beginPath();
+              ctx.moveTo(x - 10, y + 6);
+              ctx.lineTo(x + 10, y - 6);
+              ctx.stroke();
+            }
             continue;
           }
 
           const tDef = TERRAINS[(tile.terrain ?? 'plains') as TerrainId];
           ctx.fillStyle = tDef.color;
           ctx.fill();
-          ctx.strokeStyle = 'rgba(37, 50, 46, 0.32)';
-          ctx.lineWidth = 1;
+
+          // Subtle cartographic bevel: gentle highlight on top-left edges
+          if (!lowDetail) {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(239, 232, 214, 0.14)';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(pts[3]!.x, pts[3]!.y);
+            ctx.lineTo(pts[4]!.x, pts[4]!.y);
+            ctx.lineTo(pts[5]!.x, pts[5]!.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.strokeStyle = 'rgba(18, 28, 26, 0.36)';
+          ctx.lineWidth = 0.95;
           ctx.stroke();
 
           if (!lowDetail) {
             if (tile.terrain === 'forest') {
-              const trees = [{ dx: -9, dy: -2 }, { dx: 7, dy: -5 }, { dx: 0, dy: 5 }];
-              ctx.fillStyle = '#2b4236';
+              const trees = [{ dx: -10, dy: -2, s: 0.95 }, { dx: 8, dy: -5, s: 1 }, { dx: -1, dy: 6, s: 1.08 }];
               for (const t of trees) {
+                ctx.fillStyle = 'rgba(18, 28, 24, 0.25)';
                 ctx.beginPath();
-                ctx.moveTo(x + t.dx, y + t.dy - 9);
-                ctx.lineTo(x + t.dx - 5.5, y + t.dy + 2.5);
-                ctx.lineTo(x + t.dx + 5.5, y + t.dy + 2.5);
+                ctx.ellipse(x + t.dx + 1, y + t.dy + 3.5, 5.2 * t.s, 2.2 * t.s, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#243a2e';
+                ctx.beginPath();
+                ctx.moveTo(x + t.dx, y + t.dy - 9 * t.s);
+                ctx.lineTo(x + t.dx - 5.8 * t.s, y + t.dy + 2.8 * t.s);
+                ctx.lineTo(x + t.dx + 5.8 * t.s, y + t.dy + 2.8 * t.s);
+                ctx.closePath();
+                ctx.fill();
+                ctx.fillStyle = '#365543';
+                ctx.beginPath();
+                ctx.moveTo(x + t.dx, y + t.dy - 9 * t.s);
+                ctx.lineTo(x + t.dx - 5.2 * t.s, y + t.dy - 1 * t.s);
+                ctx.lineTo(x + t.dx + 1 * t.s, y + t.dy + 2.8 * t.s);
                 ctx.closePath();
                 ctx.fill();
               }
             } else if (tile.terrain === 'hills') {
-              ctx.strokeStyle = '#5c5342';
-              ctx.lineWidth = 2;
+              ctx.fillStyle = 'rgba(72, 62, 46, 0.24)';
+              ctx.beginPath();
+              ctx.moveTo(x - 14, y + 8);
+              ctx.quadraticCurveTo(x - 4, y - 9, x + 6, y + 8);
+              ctx.fill();
+              ctx.strokeStyle = '#524938';
+              ctx.lineWidth = 1.6;
               ctx.beginPath();
               ctx.moveTo(x - 14, y + 8);
               ctx.quadraticCurveTo(x - 4, y - 9, x + 6, y + 8);
               ctx.moveTo(x - 4, y + 10);
               ctx.quadraticCurveTo(x + 6, y - 4, x + 15, y + 10);
               ctx.stroke();
+            } else if (tile.terrain === 'desert') {
+              ctx.strokeStyle = 'rgba(130, 102, 58, 0.38)';
+              ctx.lineWidth = 1.1;
+              ctx.beginPath();
+              ctx.moveTo(x - 13, y - 2);
+              ctx.quadraticCurveTo(x - 5, y - 6, x + 3, y - 2);
+              ctx.moveTo(x - 6, y + 6);
+              ctx.quadraticCurveTo(x + 3, y + 2, x + 12, y + 6);
+              ctx.stroke();
             } else if (tile.terrain === 'mountain') {
-              ctx.fillStyle = '#5b6063';
+              // Dark right face
+              ctx.fillStyle = '#474c50';
+              ctx.beginPath();
+              ctx.moveTo(x - 2, y - 15);
+              ctx.lineTo(x + 15, y + 11);
+              ctx.lineTo(x + 1, y + 11);
+              ctx.closePath();
+              ctx.fill();
+              // Lit left face
+              ctx.fillStyle = '#6f7477';
               ctx.beginPath();
               ctx.moveTo(x - 16, y + 11);
               ctx.lineTo(x - 2, y - 15);
-              ctx.lineTo(x + 14, y + 11);
+              ctx.lineTo(x + 1, y + 11);
               ctx.closePath();
               ctx.fill();
-              ctx.fillStyle = '#e7e9e8';
+              // Snow cap
+              ctx.fillStyle = '#ebe6d9';
               ctx.beginPath();
-              ctx.moveTo(x - 7, y - 5);
+              ctx.moveTo(x - 7.5, y - 4.5);
               ctx.lineTo(x - 2, y - 15);
-              ctx.lineTo(x + 4, y - 5);
+              ctx.lineTo(x + 4.5, y - 4.5);
+              ctx.lineTo(x + 0.5, y - 6.8);
+              ctx.lineTo(x - 3, y - 3.5);
               ctx.closePath();
               ctx.fill();
             } else if (tile.terrain === 'ocean' || tile.terrain === 'coast') {
-              ctx.strokeStyle = 'rgba(137, 179, 194, 0.45)';
-              ctx.lineWidth = 1.2;
+              ctx.strokeStyle = tile.terrain === 'coast' ? 'rgba(182, 214, 224, 0.36)' : 'rgba(137, 179, 194, 0.28)';
+              ctx.lineWidth = 1.1;
               ctx.beginPath();
-              ctx.moveTo(x - 10, y - 3);
-              ctx.lineTo(x + 2, y - 3);
-              ctx.moveTo(x - 4, y + 5);
-              ctx.lineTo(x + 9, y + 5);
+              ctx.moveTo(x - 11, y - 3);
+              ctx.quadraticCurveTo(x - 5, y - 5, x + 1, y - 3);
+              ctx.moveTo(x - 4, y + 6);
+              ctx.quadraticCurveTo(x + 2, y + 4, x + 9, y + 6);
               ctx.stroke();
+              if (tile.terrain === 'coast') {
+                for (let d = 0; d < 6; d++) {
+                  const [dq, dr] = HEX_DIRS[d]!;
+                  const nt = tileMap.get(tileKey(tile.q + dq, tile.r + dr));
+                  if (nt?.terrain && nt.terrain !== 'ocean' && nt.terrain !== 'coast') {
+                    const edgeIdx = axialDirToEdge(d);
+                    const p1 = pts[edgeIdx % 6]!;
+                    const p2 = pts[(edgeIdx + 1) % 6]!;
+                    ctx.strokeStyle = 'rgba(228, 222, 200, 0.48)';
+                    ctx.lineWidth = 2.4;
+                    ctx.beginPath();
+                    ctx.moveTo(p1.x, p1.y);
+                    ctx.lineTo(p2.x, p2.y);
+                    ctx.stroke();
+                  }
+                }
+              }
             }
 
             if (tile.rivers && tile.rivers.length > 0) {
-              ctx.strokeStyle = '#5ca4d4';
+              ctx.strokeStyle = '#4e91bd';
               ctx.lineWidth = 4.6;
               ctx.lineCap = 'round';
+              for (const d of tile.rivers) {
+                const edgeIdx = axialDirToEdge(d);
+                const p1 = pts[edgeIdx % 6]!;
+                const p2 = pts[(edgeIdx + 1) % 6]!;
+                ctx.beginPath();
+                ctx.moveTo(p1.x, p1.y);
+                ctx.lineTo(p2.x, p2.y);
+                ctx.stroke();
+              }
+              ctx.strokeStyle = 'rgba(182, 224, 245, 0.45)';
+              ctx.lineWidth = 1.4;
               for (const d of tile.rivers) {
                 const edgeIdx = axialDirToEdge(d);
                 const p1 = pts[edgeIdx % 6]!;
@@ -669,10 +929,10 @@ function Canvas2DHexMap({
             if (tile.road) {
               ctx.fillStyle = '#d4be8b';
               ctx.beginPath();
-              ctx.arc(x, y, 3.8, 0, Math.PI * 2);
+              ctx.arc(x, y, 3.6, 0, Math.PI * 2);
               ctx.fill();
               ctx.strokeStyle = '#d4be8b';
-              ctx.lineWidth = 3.5;
+              ctx.lineWidth = 3.2;
               ctx.lineCap = 'round';
               for (let d = 0; d < 6; d++) {
                 const [dq, dr] = HEX_DIRS[d]!;
@@ -689,16 +949,16 @@ function Canvas2DHexMap({
 
             if (tile.improvement && !tile.city) {
               if (tile.improvement === 'farm') {
-                ctx.fillStyle = 'rgba(194, 178, 98, 0.9)';
+                ctx.fillStyle = 'rgba(198, 178, 98, 0.9)';
                 ctx.fillRect(x - 11, y + 7, 22, 6);
-                ctx.strokeStyle = '#7e7030';
+                ctx.strokeStyle = '#75672c';
                 ctx.lineWidth = 1;
                 ctx.beginPath();
                 ctx.moveTo(x - 10, y + 10);
                 ctx.lineTo(x + 10, y + 10);
                 ctx.stroke();
               } else if (tile.improvement === 'mine') {
-                ctx.fillStyle = '#4b4e52';
+                ctx.fillStyle = '#404549';
                 ctx.beginPath();
                 ctx.moveTo(x - 6, y + 14);
                 ctx.lineTo(x, y + 4);
@@ -706,11 +966,11 @@ function Canvas2DHexMap({
                 ctx.closePath();
                 ctx.fill();
               } else if (tile.improvement === 'lumbermill') {
-                ctx.fillStyle = '#7c5333';
+                ctx.fillStyle = '#754e30';
                 ctx.fillRect(x - 7, y + 6, 14, 7);
               } else if (tile.improvement === 'fishery') {
-                ctx.strokeStyle = '#f3ecd8';
-                ctx.lineWidth = 1.6;
+                ctx.strokeStyle = '#efe8d6';
+                ctx.lineWidth = 1.5;
                 ctx.beginPath();
                 ctx.arc(x, y + 9, 4, 0, Math.PI * 2);
                 ctx.stroke();
@@ -720,7 +980,7 @@ function Canvas2DHexMap({
 
           if (ly.borders && tile.ownerSeat) {
             const seat = seatMap.get(tile.ownerSeat);
-            const col = seat ? NATION_BY_ID[seat.nation as NationId]?.color ?? '#b99a64' : '#b99a64';
+            const col = seat ? NATION_BY_ID[seat.nation as NationId]?.color ?? '#c4a262' : '#c4a262';
             drawHexPath(pts);
             ctx.save();
             ctx.globalAlpha = 0.14;
@@ -728,7 +988,7 @@ function Canvas2DHexMap({
             ctx.fill();
             ctx.restore();
             ctx.strokeStyle = col;
-            ctx.lineWidth = 3.2;
+            ctx.lineWidth = 3.1;
             ctx.lineCap = 'round';
             for (let d = 0; d < 6; d++) {
               const [dq, dr] = HEX_DIRS[d]!;
@@ -747,15 +1007,15 @@ function Canvas2DHexMap({
 
           if (tile.state === 'explored') {
             drawHexPath(pts);
-            ctx.fillStyle = `rgba(14, 24, 27, ${FOG_EXPLORED_ALPHA})`;
+            ctx.fillStyle = `rgba(15, 22, 25, ${FOG_EXPLORED_ALPHA})`;
             ctx.fill();
           }
 
           if (tile.ruins && !lowDetail && !tile.city) {
             ctx.save();
-            ctx.fillStyle = '#d9b968';
-            ctx.strokeStyle = '#3b2e16';
-            ctx.lineWidth = 1.4;
+            ctx.fillStyle = '#d4b36a';
+            ctx.strokeStyle = '#2d2414';
+            ctx.lineWidth = 1.3;
             ctx.beginPath();
             ctx.moveTo(x - 10, y + 8);
             ctx.lineTo(x - 10, y - 4);
@@ -766,11 +1026,11 @@ function Canvas2DHexMap({
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
-            ctx.fillStyle = '#152528';
+            ctx.fillStyle = '#111a1e';
             ctx.fillRect(x - 3.5, y - 2, 7, 10);
-            ctx.fillStyle = `rgba(255, 229, 153, ${0.65 + 0.35 * pulse})`;
+            ctx.fillStyle = `rgba(246, 224, 152, ${0.65 + 0.35 * pulse})`;
             ctx.beginPath();
-            ctx.arc(x, y - 5, 2.4, 0, Math.PI * 2);
+            ctx.arc(x, y - 5, 2.3, 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
           }
@@ -780,29 +1040,29 @@ function Canvas2DHexMap({
             if (rDef) {
               ctx.fillStyle = rDef.color;
               ctx.beginPath();
-              ctx.arc(x + 12, y - 10, 7.2, 0, Math.PI * 2);
+              ctx.arc(x + 12, y - 10, 7, 0, Math.PI * 2);
               ctx.fill();
-              ctx.strokeStyle = '#152528';
+              ctx.strokeStyle = '#111a1e';
               ctx.lineWidth = 1.4;
               ctx.stroke();
-              ctx.fillStyle = '#152528';
-              ctx.font = 'bold 8px "Segoe UI", system-ui, sans-serif';
+              ctx.fillStyle = '#111a1e';
+              ctx.font = `700 8px ${MAP_FONT}`;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
-              ctx.fillText(rDef.symbol, x + 12, y - 10);
+              ctx.fillText(rDef.symbol, x + 12, y - 9.8);
             }
           }
 
           if (ly.yields && !lowDetail && !tile.city && tile.terrain) {
             const td = TERRAINS[tile.terrain as TerrainId];
-            ctx.font = 'bold 9px "Segoe UI", system-ui, sans-serif';
+            ctx.font = `700 9px ${MAP_FONT}`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.strokeStyle = '#152528';
+            ctx.strokeStyle = '#111a1e';
             ctx.lineWidth = 2.6;
             const txt = `${td.food}·${td.production}·${td.gold}`;
             ctx.strokeText(txt, x, y + 14);
-            ctx.fillStyle = '#f3ecd8';
+            ctx.fillStyle = '#efe8d6';
             ctx.fillText(txt, x, y + 14);
           }
 
@@ -811,31 +1071,40 @@ function Canvas2DHexMap({
             const dCity = hexDist([selCity.q, selCity.r], [tile.q, tile.r]);
             if (tile.workedByCity === selCity.id) {
               const locked = tile.lockedByCity === selCity.id;
-              ctx.fillStyle = locked ? '#f5c84c' : '#58c47a';
+              ctx.fillStyle = locked ? '#dfc282' : '#5fa86b';
               ctx.beginPath();
               ctx.arc(x - 13, y - 10, 6.2, 0, Math.PI * 2);
               ctx.fill();
-              ctx.strokeStyle = '#152528';
+              ctx.strokeStyle = '#111a1e';
               ctx.lineWidth = 1.4;
               ctx.stroke();
-              ctx.fillStyle = '#152528';
-              ctx.font = 'bold 7px sans-serif';
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(locked ? 'L' : '•', x - 13, y - 9.8);
+              if (locked) {
+                ctx.fillStyle = '#111a1e';
+                ctx.fillRect(x - 15.2, y - 9.8, 4.4, 3.6);
+                ctx.strokeStyle = '#111a1e';
+                ctx.lineWidth = 1.1;
+                ctx.beginPath();
+                ctx.arc(x - 13, y - 10.3, 1.8, Math.PI, 0);
+                ctx.stroke();
+              } else {
+                ctx.fillStyle = '#111a1e';
+                ctx.beginPath();
+                ctx.arc(x - 13, y - 10, 2, 0, Math.PI * 2);
+                ctx.fill();
+              }
             } else if (!tile.ownerSeat && dCity <= 2 && tile.terrain !== 'mountain') {
               ctx.save();
               ctx.setLineDash([4, 3]);
               drawHexPath(hexCorners(x, y, HEX_SIZE - 2.5));
-              ctx.strokeStyle = 'rgba(245, 200, 76, 0.55)';
-              ctx.lineWidth = 1.4;
+              ctx.strokeStyle = 'rgba(223, 194, 130, 0.55)';
+              ctx.lineWidth = 1.3;
               ctx.stroke();
               ctx.setLineDash([]);
               if (!lowDetail && v.self.gold >= BUY_TILE_COST) {
-                ctx.fillStyle = 'rgba(21, 37, 40, 0.84)';
+                ctx.fillStyle = 'rgba(16, 24, 28, 0.88)';
                 ctx.fillRect(x - 13, y + 10, 26, 11);
-                ctx.fillStyle = '#ffe07a';
-                ctx.font = 'bold 8.5px sans-serif';
+                ctx.fillStyle = '#dfc282';
+                ctx.font = `700 8.5px ${MAP_FONT}`;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
                 ctx.fillText(`${BUY_TILE_COST}$`, x, y + 15.5);
@@ -892,17 +1161,17 @@ function Canvas2DHexMap({
             }
           }
           const cp = axialToPixel(centerCoord[0], centerCoord[1]);
-          ctx.fillStyle = 'rgba(21, 37, 40, 0.9)';
-          ctx.strokeStyle = info.ok ? '#58c47a' : '#e05246';
-          ctx.lineWidth = 1.6;
-          const badge = info.ok ? '✓ Основать' : `✕ ${info.reason ?? 'Нельзя'}`;
-          ctx.font = 'bold 10px "Segoe UI", system-ui, sans-serif';
+          ctx.fillStyle = 'rgba(16, 24, 28, 0.92)';
+          ctx.strokeStyle = info.ok ? '#5fa86b' : '#c85a53';
+          ctx.lineWidth = 1.5;
+          const badge = info.ok ? 'Основать город' : (info.reason ?? 'Нельзя');
+          ctx.font = `600 10px ${MAP_FONT}`;
           const bw = Math.max(76, ctx.measureText(badge).width + 14);
           ctx.beginPath();
-          ctx.roundRect(cp.x - bw / 2, cp.y - 34, bw, 17, 4);
+          ctx.roundRect(cp.x - bw / 2, cp.y - 34, bw, 17, 3);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = info.ok ? '#a9e0a6' : '#f08a84';
+          ctx.fillStyle = info.ok ? '#8ad194' : '#eb8a83';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(badge, cp.x, cp.y - 25.5);
@@ -1014,15 +1283,15 @@ function Canvas2DHexMap({
 
                 const last = path[path.length - 1]!;
                 const lp = axialToPixel(last.coord[0], last.coord[1]);
-                ctx.fillStyle = '#152528';
-                ctx.strokeStyle = '#f5d47a';
+                ctx.fillStyle = '#111a1e';
+                ctx.strokeStyle = '#dfc282';
                 ctx.lineWidth = 2;
                 ctx.beginPath();
                 ctx.arc(lp.x, lp.y, 11, 0, Math.PI * 2);
                 ctx.fill();
                 ctx.stroke();
-                ctx.fillStyle = '#f5d47a';
-                ctx.font = 'bold 11px "Segoe UI", system-ui, sans-serif';
+                ctx.fillStyle = '#dfc282';
+                ctx.font = `700 11px ${MAP_FONT}`;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
                 ctx.fillText(String(last.turnNum), lp.x, lp.y + 0.5);
@@ -1047,7 +1316,7 @@ function Canvas2DHexMap({
           }
         }
 
-        // 3. Cities (rich Civ V-style banners with growth bar, build bar & range-2 target badge)
+        // 3. Cities (Brass Atlas banners with vector capital star, growth bar, build bar & crosshair target badge)
         const cityDetailsMap = new Map(v.cities.map((c) => [c.id, c]));
         for (const tile of v.tiles) {
           if (!tile.city) continue;
@@ -1056,11 +1325,11 @@ function Canvas2DHexMap({
           const { x, y } = axialToPixel(tile.q, tile.r);
           const seat = seatMap.get(city.owner);
           const nation = seat ? NATION_BY_ID[seat.nation as NationId] : undefined;
-          const col = nation?.color ?? '#b99a64';
+          const col = nation?.color ?? '#c4a262';
 
-          ctx.fillStyle = '#f0e7d0';
-          ctx.strokeStyle = '#263234';
-          ctx.lineWidth = 1.5;
+          ctx.fillStyle = '#efe8d6';
+          ctx.strokeStyle = '#192225';
+          ctx.lineWidth = 1.4;
           ctx.fillRect(x - 14, y - 9, 28, 16);
           ctx.strokeRect(x - 14, y - 9, 28, 16);
 
@@ -1075,86 +1344,88 @@ function Canvas2DHexMap({
 
           if (city.hasWalls) {
             ctx.strokeStyle = 'rgba(217, 210, 190, 0.85)';
-            ctx.lineWidth = 2.2;
+            ctx.lineWidth = 2.1;
             ctx.beginPath();
             ctx.arc(x, y, 22, 0, Math.PI * 2);
             ctx.stroke();
           }
 
-          // Red pulsing target indicator when own city can shoot an enemy in range!
+          // Red pulsing vector crosshair when own city can shoot an enemy in range!
           if (city.owner === v.mySeatId && city.canShoot && getCityEnemiesInRange(v, { q: tile.q, r: tile.r }).length > 0) {
             ctx.save();
-            ctx.fillStyle = `rgba(210, 48, 42, ${0.82 + 0.18 * pulse})`;
-            ctx.strokeStyle = '#ffe0d9';
-            ctx.lineWidth = 1.6;
+            ctx.fillStyle = `rgba(182, 52, 46, ${0.88 + 0.12 * pulse})`;
+            ctx.strokeStyle = '#f5d4d0';
+            ctx.lineWidth = 1.4;
             ctx.beginPath();
-            ctx.arc(x + 19, y - 20, 9.5 + pulse * 1.4, 0, Math.PI * 2);
+            ctx.arc(x + 19, y - 20, 9 + pulse * 1.2, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
-            ctx.fillStyle = '#fff';
-            ctx.font = 'bold 11px sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('🎯', x + 19, y - 19.5);
+            drawCrosshairVector(ctx, x + 19, y - 20, 5.5, '#fff5f2');
             ctx.restore();
           }
 
           const growthTag = city.turnsToGrow !== undefined ? ` +${city.turnsToGrow}х` : '';
-          const label = `${city.originalCapitalOf ? '★' : '🏛'} ${city.name} ${city.population}${growthTag}`;
-          ctx.font = 'bold 11px "Segoe UI", system-ui, sans-serif';
+          const isCap = Boolean(city.originalCapitalOf);
+          const label = `${city.name}  ${city.population}${growthTag}`;
+          ctx.font = `600 11px ${MAP_FONT}`;
           const isAuto = Boolean(detail && detail.queue.length === 0 && detail.autoBuilding);
           const subText = city.buildingName
-            ? `${isAuto ? '⚙ ' : '⚒ '}${city.buildingName} · ${city.buildingTurnsLeft ?? '?'}х`
+            ? `${isAuto ? 'Авто: ' : ''}${city.buildingName} · ${city.buildingTurnsLeft ?? '?'}х`
             : '';
-          const bannerW = Math.max(92, ctx.measureText(label).width + 20, subText ? ctx.measureText(subText).width + 20 : 0);
+          const iconPad = isCap ? 14 : 6;
+          const bannerW = Math.max(96, ctx.measureText(label).width + 20 + iconPad, subText ? ctx.measureText(subText).width + 18 : 0);
           const bannerH = subText ? 34 : 20;
 
           if (city.hp < city.maxHp) {
             const pct = Math.max(0, city.hp / city.maxHp);
             ctx.fillStyle = '#2a1a1a';
             ctx.fillRect(x - bannerW / 2 + 2, y + 9, bannerW - 4, 3);
-            ctx.fillStyle = pct > 0.5 ? '#58c47a' : '#e05246';
+            ctx.fillStyle = pct > 0.5 ? '#5fa86b' : '#c85a53';
             ctx.fillRect(x - bannerW / 2 + 2, y + 9, (bannerW - 4) * pct, 3);
           }
 
-          ctx.fillStyle = 'rgba(21, 37, 40, 0.94)';
-          ctx.strokeStyle = city.id === sCityId ? '#f5d47a' : col;
-          ctx.lineWidth = city.id === sCityId ? 2.4 : 1.8;
+          ctx.fillStyle = 'rgba(16, 24, 28, 0.94)';
+          ctx.strokeStyle = city.id === sCityId ? '#dfc282' : col;
+          ctx.lineWidth = city.id === sCityId ? 2.2 : 1.7;
           ctx.beginPath();
-          ctx.roundRect(x - bannerW / 2, y + 12, bannerW, bannerH, 4);
+          ctx.roundRect(x - bannerW / 2, y + 12, bannerW, bannerH, 3);
           ctx.fill();
           ctx.stroke();
 
-          ctx.fillStyle = '#f3ecd8';
+          if (isCap) {
+            drawVectorStar(ctx, x - ctx.measureText(label).width / 2 - 6, y + 21, 4.8, 2.2, '#dfc282');
+          }
+
+          ctx.fillStyle = '#efe8d6';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(label, x, y + 21);
+          ctx.fillText(label, x + (isCap ? 5 : 0), y + 21);
 
           // Tiny green growth progress bar
           if (detail && detail.foodNeeded > 0) {
             const gp = Math.max(0, Math.min(1, detail.foodStored / detail.foodNeeded));
-            ctx.fillStyle = '#0d1719';
-            ctx.fillRect(x - bannerW / 2 + 5, y + 27, bannerW - 10, 2.5);
-            ctx.fillStyle = '#58c47a';
-            ctx.fillRect(x - bannerW / 2 + 5, y + 27, (bannerW - 10) * gp, 2.5);
+            ctx.fillStyle = '#090e10';
+            ctx.fillRect(x - bannerW / 2 + 5, y + 27, bannerW - 10, 2.4);
+            ctx.fillStyle = '#5fa86b';
+            ctx.fillRect(x - bannerW / 2 + 5, y + 27, (bannerW - 10) * gp, 2.4);
           }
 
           if (subText) {
-            ctx.font = '10px "Segoe UI", system-ui, sans-serif';
-            ctx.fillStyle = isAuto ? '#b8c4c7' : '#e6c87a';
+            ctx.font = `500 9.5px ${MAP_FONT}`;
+            ctx.fillStyle = isAuto ? '#a89f8b' : '#dfc282';
             ctx.fillText(subText, x, y + 37);
 
             if (detail?.queue[0]) {
               const bp = Math.max(0, Math.min(1, detail.queue[0].invested / Math.max(1, detail.queue[0].cost)));
-              ctx.fillStyle = '#0d1719';
+              ctx.fillStyle = '#090e10';
               ctx.fillRect(x - bannerW / 2 + 5, y + 43, bannerW - 10, 2.2);
-              ctx.fillStyle = '#e5b142';
+              ctx.fillStyle = '#d2a052';
               ctx.fillRect(x - bannerW / 2 + 5, y + 43, (bannerW - 10) * bp, 2.2);
             }
           }
         }
 
-        // 4. Units (with smooth tweening, pulsing ready rings, dimmed spent units & clear badges)
+        // 4. Units (smooth tweening, pulsing ready rings, dimmed spent units & crisp vector silhouettes)
         const unitBuckets = new Map<string, UnitView[]>();
         for (const u of v.units) {
           const k = tileKey(u.q, u.r);
@@ -1199,30 +1470,30 @@ function Canvas2DHexMap({
             if (isDone) ctx.globalAlpha = 0.56;
 
             if (isSelected) {
-              ctx.strokeStyle = '#f5d47a';
-              ctx.lineWidth = 3;
+              ctx.strokeStyle = '#dfc282';
+              ctx.lineWidth = 2.8;
               ctx.beginPath();
-              ctx.arc(ux, uy, 17 + pulse * 1.6, 0, Math.PI * 2);
+              ctx.arc(ux, uy, 17 + pulse * 1.5, 0, Math.PI * 2);
               ctx.stroke();
             } else if (canAct) {
-              ctx.strokeStyle = `rgba(245, 224, 148, ${0.45 + 0.45 * pulse})`;
-              ctx.lineWidth = 2.2;
+              ctx.strokeStyle = `rgba(223, 194, 130, ${0.42 + 0.44 * pulse})`;
+              ctx.lineWidth = 2.1;
               ctx.beginPath();
-              ctx.arc(ux, uy, 15.5 + pulse * 2.2, 0, Math.PI * 2);
+              ctx.arc(ux, uy, 15.5 + pulse * 2.1, 0, Math.PI * 2);
               ctx.stroke();
             }
 
             ctx.fillStyle = col;
             if (u.civilian) {
-              ctx.strokeStyle = '#f3ecd8';
-              ctx.lineWidth = 1.8;
+              ctx.strokeStyle = '#efe8d6';
+              ctx.lineWidth = 1.6;
               ctx.beginPath();
-              ctx.roundRect(ux - 11, uy - 11, 22, 22, 4);
+              ctx.roundRect(ux - 11, uy - 11, 22, 22, 3);
               ctx.fill();
               ctx.stroke();
             } else if (u.fortified) {
-              ctx.strokeStyle = '#f5d47a';
-              ctx.lineWidth = 2.2;
+              ctx.strokeStyle = '#dfc282';
+              ctx.lineWidth = 2;
               ctx.beginPath();
               ctx.moveTo(ux - 11, uy - 11);
               ctx.lineTo(ux + 11, uy - 11);
@@ -1233,8 +1504,8 @@ function Canvas2DHexMap({
               ctx.fill();
               ctx.stroke();
             } else {
-              ctx.strokeStyle = isDone ? '#2a3538' : '#152528';
-              ctx.lineWidth = 2;
+              ctx.strokeStyle = isDone ? '#263034' : '#111a1e';
+              ctx.lineWidth = 1.9;
               ctx.beginPath();
               ctx.arc(ux, uy, 13, 0, Math.PI * 2);
               ctx.fill();
@@ -1243,56 +1514,58 @@ function Canvas2DHexMap({
 
             // Unit HP bar
             const hpPct = Math.max(0, u.hp / 100);
-            ctx.fillStyle = '#152528';
+            ctx.fillStyle = '#0d1518';
             ctx.fillRect(ux - 13, uy + 14, 26, 4);
-            ctx.fillStyle = hpPct > 0.55 ? '#56c770' : hpPct > 0.3 ? '#e5b142' : '#e05246';
+            ctx.fillStyle = hpPct > 0.55 ? '#5fa86b' : hpPct > 0.3 ? '#d2a052' : '#c85a53';
             ctx.fillRect(ux - 12, uy + 15, 24 * hpPct, 2);
 
-            const sym = UNIT_TYPES[u.type as keyof typeof UNIT_TYPES]?.symbol ?? '•';
-            ctx.fillStyle = '#f3ecd8';
-            ctx.font = 'bold 13px "Segoe UI", system-ui, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(sym, ux, uy + 0.5);
+            // Drawn crisp vector unit silhouette
+            drawUnitVectorGlyph(ctx, u.type, ux, uy, '#f5f0e2');
 
-            // Bright green ready dot on bottom-left corner when unit can still move/attack
+            // Ready dot on bottom-left corner when unit can still act
             if (canAct) {
-              ctx.fillStyle = '#5ee07a';
-              ctx.strokeStyle = '#152528';
+              ctx.fillStyle = '#6fd480';
+              ctx.strokeStyle = '#111a1e';
               ctx.lineWidth = 1.2;
               ctx.beginPath();
-              ctx.arc(ux - 11, uy + 9, 4, 0, Math.PI * 2);
+              ctx.arc(ux - 11, uy + 9, 3.8, 0, Math.PI * 2);
               ctx.fill();
               ctx.stroke();
             }
 
             // Fortify defense bonus mini-badge
             if (u.fortified && u.promotionsReady === 0) {
-              ctx.fillStyle = '#152528';
+              ctx.fillStyle = '#111a1e';
               ctx.fillRect(ux + 2, uy - 15, 16, 10);
-              ctx.fillStyle = '#f5d47a';
-              ctx.font = 'bold 7.5px sans-serif';
-              ctx.fillText(u.fortifiedTurns >= 2 ? '+40' : '+20', ux + 10, uy - 10);
+              ctx.fillStyle = '#dfc282';
+              ctx.font = `700 7.5px ${MAP_FONT}`;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(u.fortifiedTurns >= 2 ? '+40' : '+20', ux + 10, uy - 9.8);
             }
 
-            // Promotion ready golden chevron badge
+            // Promotion ready golden vector chevron badge
             if (u.promotionsReady > 0) {
-              ctx.fillStyle = '#f5c84c';
-              ctx.strokeStyle = '#152528';
+              ctx.fillStyle = '#dfc282';
+              ctx.strokeStyle = '#111a1e';
               ctx.lineWidth = 1.2;
               ctx.beginPath();
               ctx.arc(ux + 11, uy - 11, 6, 0, Math.PI * 2);
               ctx.fill();
               ctx.stroke();
-              ctx.fillStyle = '#152528';
-              ctx.font = 'bold 8px sans-serif';
-              ctx.fillText('▲', ux + 11, uy - 10.5);
+              ctx.strokeStyle = '#111a1e';
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.moveTo(ux + 8, uy - 9.5);
+              ctx.lineTo(ux + 11, uy - 13);
+              ctx.lineTo(ux + 14, uy - 9.5);
+              ctx.stroke();
             } else if (u.autoExplore) {
-              ctx.fillStyle = '#78c8e8';
-              ctx.strokeStyle = '#152528';
+              ctx.fillStyle = '#5e9db8';
+              ctx.strokeStyle = '#111a1e';
               ctx.lineWidth = 1.2;
               ctx.beginPath();
-              ctx.arc(ux + 11, uy - 11, 5, 0, Math.PI * 2);
+              ctx.arc(ux + 11, uy - 11, 4.8, 0, Math.PI * 2);
               ctx.fill();
               ctx.stroke();
             }
@@ -1367,10 +1640,10 @@ function Canvas2DHexMap({
           const alpha = p < 0.7 ? 1 : (1 - p) / 0.3;
           ctx.save();
           ctx.globalAlpha = Math.max(0, alpha);
-          ctx.font = 'bold 14px "Segoe UI", system-ui, sans-serif';
+          ctx.font = `700 13.5px ${MAP_FONT}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.strokeStyle = '#0d1719';
+          ctx.strokeStyle = '#0d1518';
           ctx.lineWidth = 3.5;
           ctx.strokeText(po.text, po.x, po.y - rise);
           ctx.fillStyle = po.color;
@@ -1721,8 +1994,8 @@ function PixiHexMap({
         if (!tile.city) continue;
         const { x, y } = axialToPixel(tile.q, tile.r);
         const txt = new Text({
-          text: `${tile.city.originalCapitalOf ? '★' : '🏛'} ${tile.city.name} ${tile.city.population}`,
-          style: new TextStyle({ fontSize: 11, fill: '#f3ecd8', fontWeight: 'bold' }),
+          text: `${tile.city.originalCapitalOf ? '★ ' : ''}${tile.city.name} ${tile.city.population}`,
+          style: new TextStyle({ fontSize: 11, fill: '#efe8d6', fontWeight: 'bold' }),
         });
         txt.anchor.set(0.5);
         txt.position.set(x, y + 22);

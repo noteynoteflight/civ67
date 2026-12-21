@@ -74,19 +74,26 @@ import {
 import { generateMap } from '../map/generate.js';
 import { hexDist, hexNeighbors, isCoastalCity, tileKey } from '../map/hex.js';
 import { createRng, floorCents, hashString, relationKey, roundHalfUp } from '../rng.js';
-import type { ApplyResult, CityState, MatchConfig, MatchState, SeatState, UnitState } from '../types.js';
+import type { ApplyResult, CityState, FeedRecord, MatchConfig, MatchState, SeatState, UnitState } from '../types.js';
 import { computeScoreBreakdown, countFinishedBranches, resolveVictoriesAtTurnClose } from '../victory/victory.js';
 import { getRelation, refreshVisibilityAndContacts } from '../visibility/visibility.js';
 
-function pushFeed(state: MatchState, kind: FeedEntryView['kind'], text: string, coord?: [number, number]): FeedEntryView {
+function pushFeed(
+  state: MatchState,
+  kind: FeedEntryView['kind'],
+  text: string,
+  coord?: [number, number],
+  audience?: string[],
+): FeedRecord {
   state.eventSeq += 1;
-  const entry: FeedEntryView = {
+  const entry: FeedRecord = {
     id: `ev-${state.eventSeq}`,
     turn: state.turn,
     kind,
     text,
   };
   if (coord) entry.coord = coord;
+  if (audience) entry.audience = audience;
   state.feed.push(entry);
   if (state.feed.length > 200) state.feed.shift();
   return entry;
@@ -520,7 +527,7 @@ function handleSeatElimination(state: MatchState, victimId: string, events: Feed
   events.push(pushFeed(state, 'combat', `Держава ${NATION_BY_ID[victim.nation].name} выбыла из игры!`));
 }
 
-function captureCity(state: MatchState, city: CityState, attackerSeatId: string, events: FeedEntryView[]): void {
+function captureCity(state: MatchState, city: CityState, attackerSeatId: string, events: FeedRecord[]): void {
   const oldOwnerId = city.owner;
   const oldOwner = state.seats[oldOwnerId];
   const newOwner = state.seats[attackerSeatId];
@@ -532,7 +539,7 @@ function captureCity(state: MatchState, city: CityState, attackerSeatId: string,
     const survived = retreatGarrison(state, garrison, city);
     if (!survived) {
       delete state.units[garrison.id];
-      events.push(pushFeed(state, 'combat', `Гарнизон города ${city.name} уничтожен.`, [city.q, city.r]));
+      events.push(pushFeed(state, 'combat', `Гарнизон города ${city.name} уничтожен.`, [city.q, city.r], [attackerSeatId, oldOwnerId]));
     }
   }
 
@@ -543,19 +550,19 @@ function captureCity(state: MatchState, city: CityState, attackerSeatId: string,
     }
   }
 
-  // Spaceport / world fair disruption
+  // Spaceport / world fair disruption (global announcement without leaking hidden map coords)
   if (city.projectsCompleted.includes('spaceport')) {
     city.projectsCompleted = city.projectsCompleted.filter((p) => p !== 'spaceport');
     if (oldOwner) {
       oldOwner.spaceportCityId = null;
       if (oldOwner.modulesDone.length > 0) oldOwner.modulesDone.pop();
     }
-    events.push(pushFeed(state, 'victory', `Космодром в ${city.name} уничтожен при захвате!`, [city.q, city.r]));
+    events.push(pushFeed(state, 'victory', `Космодром в ${city.name} уничтожен при захвате!`));
   }
   if (city.projectsCompleted.includes('world_fair')) {
     city.projectsCompleted = city.projectsCompleted.filter((p) => p !== 'world_fair');
     if (oldOwner) oldOwner.worldFairCityId = null;
-    events.push(pushFeed(state, 'victory', `Всемирная выставка в ${city.name} закрыта!`, [city.q, city.r]));
+    events.push(pushFeed(state, 'victory', `Всемирная выставка в ${city.name} закрыта!`));
   }
 
   // Transfer wonders ownership tracking
@@ -589,6 +596,7 @@ function captureCity(state: MatchState, city: CityState, attackerSeatId: string,
       'combat',
       `${NATION_BY_ID[newOwner.nation].name} захватил город ${city.name}!`,
       [city.q, city.r],
+      [attackerSeatId, oldOwnerId],
     ),
   );
   handleSeatElimination(state, oldOwnerId, events);
@@ -671,37 +679,38 @@ function triggerRuins(
   seat: SeatState,
   unit: UnitState,
   tile: MatchState['tiles'][string],
-  events: FeedEntryView[],
+  events: FeedRecord[],
 ): void {
   if (!tile.ruins) return;
   tile.ruins = false;
   const roll = hashString(`${state.seed}:ruins:${tile.q}:${tile.r}:${seat.id}`) % 5;
   const nationName = NATION_BY_ID[seat.nation].name;
+  const onlyMe = [seat.id];
   if (roll === 0) {
     seat.gold = floorCents(seat.gold + 50);
-    events.push(pushFeed(state, 'wonder', `⚱ ${nationName} нашёл в древних руинах клад (+50 золота)!`, [tile.q, tile.r]));
+    events.push(pushFeed(state, 'wonder', `${nationName}: в древних руинах найден клад (+50 золота).`, [tile.q, tile.r], onlyMe));
   } else if (roll === 1) {
     seat.cultureStored = floorCents(seat.cultureStored + 25);
-    events.push(pushFeed(state, 'wonder', `⚱ ${nationName} открыл в руинах древние предания (+25 культуры)!`, [tile.q, tile.r]));
+    events.push(pushFeed(state, 'wonder', `${nationName}: в руинах открыты древние предания (+25 культуры).`, [tile.q, tile.r], onlyMe));
   } else if (roll === 2) {
     seat.scienceStored = floorCents(seat.scienceStored + 25);
-    events.push(pushFeed(state, 'wonder', `⚱ ${nationName} изучил в руинах древние свитки (+25 науки)!`, [tile.q, tile.r]));
+    events.push(pushFeed(state, 'wonder', `${nationName}: в руинах изучены древние свитки (+25 науки).`, [tile.q, tile.r], onlyMe));
   } else if (roll === 3) {
     const cap = Object.values(state.cities).find((c) => c.owner === seat.id && c.isCapital) ??
       Object.values(state.cities).find((c) => c.owner === seat.id);
     if (cap) {
       cap.population += 1;
       assignWorkersForCity(state, cap);
-      events.push(pushFeed(state, 'wonder', `⚱ Выжившие из руин присоединились к ${cap.name} (+1 житель)!`, [tile.q, tile.r]));
+      events.push(pushFeed(state, 'wonder', `Выжившие из руин присоединились к городу ${cap.name} (+1 житель).`, [tile.q, tile.r], onlyMe));
     } else {
       seat.gold = floorCents(seat.gold + 40);
-      events.push(pushFeed(state, 'wonder', `⚱ ${nationName} нашёл в руинах 40 золота!`, [tile.q, tile.r]));
+      events.push(pushFeed(state, 'wonder', `${nationName}: в руинах найдено 40 золота.`, [tile.q, tile.r], onlyMe));
     }
   } else {
     unit.xp += 10;
     unit.hp = Math.min(100, unit.hp + 30);
     checkUnitPromotion(unit);
-    events.push(pushFeed(state, 'wonder', `⚱ Отряд ${nationName} получил опыт в руинах (+10 XP, +30 HP)!`, [tile.q, tile.r]));
+    events.push(pushFeed(state, 'wonder', `Отряд ${nationName} получил опыт в руинах (+10 XP, +30 HP).`, [tile.q, tile.r], onlyMe));
   }
 }
 
@@ -771,7 +780,7 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
     if (seat.goldenAgeTurns > 0) {
       seat.goldenAgeTurns -= 1;
       if (seat.goldenAgeTurns === 0) {
-        events.push(pushFeed(state, 'system', `${NATION_BY_ID[seat.nation].name}: Золотой век завершился.`));
+        events.push(pushFeed(state, 'system', `${NATION_BY_ID[seat.nation].name}: Золотой век завершился.`, undefined, [sid]));
       }
     } else if (snap.happiness.total > 0) {
       seat.goldenAgePoints += snap.happiness.total;
@@ -784,7 +793,9 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
           pushFeed(
             state,
             'wonder',
-            `✦ ${NATION_BY_ID[seat.nation].name} вступает в Золотой век на ${seat.goldenAgeTurns} ходов (+20% пр./кул., +1 зол. с золотых клеток)!`,
+            `Золотой век начался на ${seat.goldenAgeTurns} х. (+20% пр. и культ., +1 зол. с золотых клеток).`,
+            undefined,
+            [sid],
           ),
         );
       }
@@ -800,7 +811,7 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
         seat.scienceStored = floorCents(total - cost);
         seat.techProgress[seat.currentTech] = 0;
         const doneName = TECH_BY_ID[seat.currentTech].name;
-        events.push(pushFeed(state, 'system', `${NATION_BY_ID[seat.nation].name} открыл: ${doneName}.`));
+        events.push(pushFeed(state, 'system', `Технология изучена: «${doneName}».`, undefined, [sid]));
         advanceSeatEra(seat);
         seat.currentTech = null;
         // Auto-select next available tech in current era if none picked (players can change freely)
@@ -827,6 +838,7 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
         city.foodStored = floorCents(city.foodStored - needFood);
         city.population += 1;
         assignWorkersForCity(state, city);
+        events.push(pushFeed(state, 'city', `${city.name}: население выросло до ${city.population}.`, [city.q, city.r], [sid]));
       } else if (city.foodStored < 0) {
         city.foodStored = 0;
         if (city.population > 1) {
@@ -842,6 +854,7 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
         if (tileCoord) {
           city.cultureStored = floorCents(city.cultureStored - BORDER_CULTURE_STEP);
           claimTileForCity(state, city, tileCoord[0], tileCoord[1]);
+          events.push(pushFeed(state, 'city', `${city.name}: границы расширились.`, tileCoord, [sid]));
         }
       }
 
@@ -905,7 +918,7 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
           city.productionByOrder[orderKey] = 0;
           if (overflow > 0) city.productionByOrder['bonus:start'] = overflow;
           city.queue.shift();
-          events.push(pushFeed(state, 'city', `${city.name}: построено «${meta.name}».`, [city.q, city.r]));
+          events.push(pushFeed(state, 'city', `${city.name}: построено «${meta.name}».`, [city.q, city.r], [sid]));
         } else if (active.kind === 'project') {
           const pId = active.refId as ProjectId;
           if (pId === 'spaceport' && !seat.spaceportCityId) {
@@ -920,7 +933,7 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
           city.productionByOrder[orderKey] = 0;
           if (overflow > 0) city.productionByOrder['bonus:start'] = overflow;
           city.queue.shift();
-          events.push(pushFeed(state, 'victory', `${city.name}: завершён проект «${meta.name}»!`, [city.q, city.r]));
+          events.push(pushFeed(state, 'victory', `${city.name}: завершён проект «${meta.name}».`, [city.q, city.r], [sid]));
         } else if (active.kind === 'unit') {
           const uType = active.refId as UnitTypeId;
           const def = UNIT_TYPES[uType];
@@ -938,9 +951,17 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
             city.productionByOrder[orderKey] = 0;
             if (overflow > 0) city.productionByOrder['bonus:start'] = overflow;
             city.queue.shift();
-            if (def.civilian && uType === 'settler') {
-              events.push(pushFeed(state, 'city', `${city.name}: готов поселенец.`, [city.q, city.r]));
-            }
+            events.push(
+              pushFeed(
+                state,
+                'city',
+                def.civilian && uType === 'settler'
+                  ? `${city.name}: готов поселенец.`
+                  : `${city.name}: обучен отряд «${meta.name}».`,
+                spawnTile,
+                [sid],
+              ),
+            );
           }
         }
       } else {
@@ -1315,7 +1336,7 @@ export function applyCommand(
         enemyCiv.moves = 0;
         enemyCiv.revision += 1;
         if (state.seats[oldOwner]) state.seats[oldOwner]!.ready = false;
-        events.push(pushFeed(state, 'combat', `${NATION_BY_ID[currentSeat.nation].name} захватил гражданский отряд.`, command.to));
+        events.push(pushFeed(state, 'combat', `${NATION_BY_ID[currentSeat.nation].name} захватил гражданский отряд.`, command.to, [actorId, oldOwner]));
       }
 
       const fromCoord: [number, number] = [unit.q, unit.r];
@@ -1418,6 +1439,7 @@ export function applyCommand(
               'combat',
               `${forecast.attackerName} уничтожил ${forecast.targetName} (-${forecast.attackerDamage} / -${forecast.defenderDamage}).`,
               [targetQ, targetR],
+              victimSeat ? [actorId, victimSeat.id] : [actorId],
             ),
           );
           if (!forecast.ranged && unit.hp > 0 && !findCombatUnitAt(state, targetQ, targetR)) {
@@ -1432,6 +1454,7 @@ export function applyCommand(
               'combat',
               `${forecast.attackerName} атаковал ${forecast.targetName} (-${forecast.attackerDamage} / -${forecast.defenderDamage}).`,
               [targetQ, targetR],
+              victimSeat ? [actorId, victimSeat.id] : [actorId],
             ),
           );
         }
@@ -1444,7 +1467,13 @@ export function applyCommand(
           captured = true;
         } else {
           events.push(
-            pushFeed(state, 'combat', `${forecast.attackerName} осаждает ${city.name} (-${forecast.attackerDamage} HP).`, [city.q, city.r]),
+            pushFeed(
+              state,
+              'combat',
+              `${forecast.attackerName} осаждает ${city.name} (-${forecast.attackerDamage} HP).`,
+              [city.q, city.r],
+              [actorId, city.owner],
+            ),
           );
         }
       }
@@ -1499,7 +1528,9 @@ export function applyCommand(
         delete state.units[target.id];
         currentSeat.kills += 1;
       }
-      events.push(pushFeed(state, 'combat', `Город ${city.name} обстрелял вражеский отряд (-${dmg} HP).`, [target.q, target.r]));
+      events.push(
+        pushFeed(state, 'combat', `Город ${city.name} обстрелял вражеский отряд (-${dmg} HP).`, [target.q, target.r], [actorId, target.owner]),
+      );
       const receipt = makeReceipt(state, currentSeat, command, true);
       return { state, receipt, events, turnClosed };
     }
@@ -1560,7 +1591,7 @@ export function applyCommand(
         unit.promotions.push(command.promotion);
       }
       unit.revision += 1;
-      events.push(pushFeed(state, 'system', `${getUnitDisplayName(unit.type, currentSeat.nation)} получил повышение: «${promoDef.name}»!`, [unit.q, unit.r]));
+      events.push(pushFeed(state, 'system', `${getUnitDisplayName(unit.type, currentSeat.nation)} получил повышение: «${promoDef.name}».`, [unit.q, unit.r], [actorId]));
       const receipt = makeReceipt(state, currentSeat, command, true);
       return { state, receipt, events, turnClosed };
     }
@@ -1605,10 +1636,11 @@ export function applyCommand(
         const zocStop = isZoCMove(state, unit, [unit.q, unit.r], targetCoord);
         const enemyCiv = findCivilianUnitAt(state, targetCoord[0], targetCoord[1]);
         if (enemyCiv && enemyCiv.owner !== actorId) {
+          const prevOwner = enemyCiv.owner;
           enemyCiv.owner = actorId;
           enemyCiv.moves = 0;
           enemyCiv.revision += 1;
-          events.push(pushFeed(state, 'combat', `${NATION_BY_ID[currentSeat.nation].name} захватил гражданский отряд.`, targetCoord));
+          events.push(pushFeed(state, 'combat', `${NATION_BY_ID[currentSeat.nation].name} захватил гражданский отряд.`, targetCoord, [actorId, prevOwner]));
         }
         unit.q = targetCoord[0];
         unit.r = targetCoord[1];
@@ -1662,7 +1694,7 @@ export function applyCommand(
         }
         city.queue = city.queue.filter((q) => !(q.kind === 'building' && q.refId === bId));
         currentSeat.gold = floorCents(currentSeat.gold - goldCost);
-        events.push(pushFeed(state, 'city', `${city.name}: куплено «${meta.name}» за ${goldCost} зол.`, [city.q, city.r]));
+        events.push(pushFeed(state, 'city', `${city.name}: куплено «${meta.name}» за ${goldCost} зол.`, [city.q, city.r], [actorId]));
       } else {
         const uType = command.order.refId as UnitTypeId;
         const spawnTile = findSpawnTileForUnit(state, city, uType);
@@ -1674,7 +1706,7 @@ export function applyCommand(
         }
         createUnit(state, actorId, uType, spawnTile[0], spawnTile[1]);
         currentSeat.gold = floorCents(currentSeat.gold - goldCost);
-        events.push(pushFeed(state, 'city', `${city.name}: нанят «${meta.name}» за ${goldCost} зол.`, [city.q, city.r]));
+        events.push(pushFeed(state, 'city', `${city.name}: нанят «${meta.name}» за ${goldCost} зол.`, [city.q, city.r], [actorId]));
       }
       const receipt = makeReceipt(state, currentSeat, command, true);
       return { state, receipt, events, turnClosed };
@@ -1709,7 +1741,7 @@ export function applyCommand(
       unit.type = nextType;
       unit.moves = 0;
       unit.revision += 1;
-      events.push(pushFeed(state, 'system', `${getUnitDisplayName(nextType, currentSeat.nation)} улучшен за ${cost} зол.`));
+      events.push(pushFeed(state, 'system', `${getUnitDisplayName(nextType, currentSeat.nation)} улучшен за ${cost} зол.`, [unit.q, unit.r], [actorId]));
       const receipt = makeReceipt(state, currentSeat, command, true);
       return { state, receipt, events, turnClosed };
     }
@@ -1728,7 +1760,7 @@ export function applyCommand(
       delete state.units[unit.id];
       checkGreatPeople(state, events);
       refreshVisibilityAndContacts(state);
-      events.push(pushFeed(state, 'city', `${NATION_BY_ID[currentSeat.nation].name} основал город ${name}.`, [unit.q, unit.r]));
+      events.push(pushFeed(state, 'city', `Основан новый город: ${name}.`, [unit.q, unit.r], [actorId]));
       const receipt = makeReceipt(state, currentSeat, command, true);
       return { state, receipt, events, turnClosed };
     }
@@ -1888,7 +1920,7 @@ export function applyCommand(
       if (currentSeat.course) return fail(state, currentSeat, command, 'ALREADY_BUILT', 'Курс уже выбран');
       currentSeat.course = command.course;
       events.push(
-        pushFeed(state, 'system', `${NATION_BY_ID[currentSeat.nation].name} избрал курс «${command.course === 'tradition' ? 'Традиция' : 'Экспансия'}».`),
+        pushFeed(state, 'system', `Избран курс развития: «${command.course === 'tradition' ? 'Традиция' : 'Экспансия'}».`, undefined, [actorId]),
       );
       const receipt = makeReceipt(state, currentSeat, command, true);
       return { state, receipt, events, turnClosed };
@@ -1905,7 +1937,7 @@ export function applyCommand(
       currentSeat.policies[branch] = curTier + 1;
       currentSeat.policiesBoughtCount += 1;
       events.push(
-        pushFeed(state, 'system', `${NATION_BY_ID[currentSeat.nation].name} открыл черту «${POLICY_BRANCH_BY_ID[branch].name}» ${['I', 'II', 'III'][curTier]}.`),
+        pushFeed(state, 'system', `Открыта черта: «${POLICY_BRANCH_BY_ID[branch].name}» ${['I', 'II', 'III'][curTier]}.`, undefined, [actorId]),
       );
       const receipt = makeReceipt(state, currentSeat, command, true);
       return { state, receipt, events, turnClosed };
@@ -1948,7 +1980,13 @@ export function applyCommand(
         expiresAfterTurn: state.turn + 1,
       };
       events.push(
-        pushFeed(state, 'diplomacy', `${NATION_BY_ID[currentSeat.nation].name} предложил мир державе ${NATION_BY_ID[target.nation].name}.`),
+        pushFeed(
+          state,
+          'diplomacy',
+          `${NATION_BY_ID[currentSeat.nation].name} предложил мир державе ${NATION_BY_ID[target.nation].name}.`,
+          undefined,
+          [actorId, target.id],
+        ),
       );
       const receipt = makeReceipt(state, currentSeat, command, true);
       return { state, receipt, events, turnClosed };

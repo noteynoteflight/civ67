@@ -258,6 +258,13 @@ test('ancient ruins reward clears flag and grants bonus', () => {
     Object.values(r.state.cities).some((c) => c.owner === 'A' && c.population > 1);
   assert.ok(gotBonus, 'Expected one of the Ancient Ruins rewards to apply');
   assert.ok(r.events.some((e) => e.text.toLowerCase().includes('руин')));
+
+  // Privacy: Player B MUST NEVER see Player A's ruins discovery or coordinates!
+  const viewA = projectView(r.state, 'A', contestFixture.nowMs);
+  const viewB = projectView(r.state, 'B', contestFixture.nowMs);
+  assert.ok(viewA.feed.some((e) => e.text.toLowerCase().includes('руин')), 'Discoverer A must see own ruins event');
+  assert.equal(viewB.feed.some((e) => e.text.toLowerCase().includes('руин')), false, 'Other player B must NEVER see A ruins discovery');
+  assert.equal(viewB.feed.some((e) => e.coord && e.coord[0] === 1 && e.coord[1] === 0), false, 'Other player B must NEVER see A ruins coordinates');
 });
 
 test('fortify defense bonus (+20% / +40%), healing, and flanking (+10%/ally)', async () => {

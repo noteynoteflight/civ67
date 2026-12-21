@@ -8,6 +8,7 @@ import {
 } from '@veka/content';
 import type {
   CityDetailView,
+  FeedEntryView,
   PlayerView,
   SeatSummaryView,
   TileView,
@@ -27,9 +28,45 @@ import {
   pickAutoBuilding,
 } from '../economy/economy.js';
 import { tileKey } from '../map/hex.js';
-import type { MatchState } from '../types.js';
+import type { FeedRecord, MatchState } from '../types.js';
 import { computeScoreBreakdown, countFinishedBranches } from '../victory/victory.js';
 import { computeVisibleSet, getRelation } from './visibility.js';
+
+export function filterFeedForSeat(
+  items: FeedRecord[],
+  seatId: string,
+  visibleSet: Set<string>,
+  observing: boolean,
+): FeedEntryView[] {
+  const out: FeedEntryView[] = [];
+  for (const ev of items) {
+    if (!observing) {
+      if (ev.audience && !ev.audience.includes(seatId)) continue;
+      if (ev.coord && !visibleSet.has(tileKey(ev.coord[0], ev.coord[1])) && !(ev.audience && ev.audience.includes(seatId))) {
+        continue;
+      }
+    }
+    const clean: FeedEntryView = {
+      id: ev.id,
+      turn: ev.turn,
+      kind: ev.kind,
+      text: ev.text,
+    };
+    if (ev.coord && (observing || visibleSet.has(tileKey(ev.coord[0], ev.coord[1])) || (ev.audience && ev.audience.includes(seatId)))) {
+      clean.coord = [ev.coord[0], ev.coord[1]];
+    }
+    out.push(clean);
+  }
+  return out;
+}
+
+export function filterEventsForSeat(state: MatchState, seatId: string, events: FeedRecord[]): FeedEntryView[] {
+  const seat = state.seats[seatId];
+  if (!seat) return [];
+  const observing = seat.observing || state.phase === 'ended';
+  const visibleSet = computeVisibleSet(state, seatId);
+  return filterFeedForSeat(events, seatId, visibleSet, observing);
+}
 
 export function projectView(state: MatchState, seatId: string, nowMs = state.deadlineMs - 60000): PlayerView {
   const seat = state.seats[seatId];
@@ -130,7 +167,7 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       resource: showResource ? tile.resource : null,
       improvement: tile.improvement,
       road: tile.road,
-      ...(tile.ruins ? { ruins: true } : {}),
+      ...(isVis && tile.ruins ? { ruins: true } : {}),
       ownerSeat,
       ownerCity: ownerCity && (isVis || ownerCity.owner === seatId || seat.rememberedCities[tileKey(ownerCity.q, ownerCity.r)]) ? ownerCity.id : null,
       workedByCity: ownerSeat === seatId ? tile.workedByCity : null,
@@ -386,7 +423,7 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
     victoryClaims: state.victoryClaims.slice(),
     wondersTaken: { ...state.wondersTaken },
     greatPeopleTaken: { ...state.greatPeopleTaken },
-    feed: state.feed.slice(-40),
+    feed: filterFeedForSeat(state.feed, seatId, visibleSet, observing).slice(-40),
     chat: chat.slice(-50),
   };
 
