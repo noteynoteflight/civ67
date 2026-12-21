@@ -20,6 +20,7 @@ import type {
   Coord,
   DealView,
   FeedEntryView,
+  GameModifiers,
   OrderKind,
   Receipt,
   ScoreBreakdown,
@@ -185,6 +186,7 @@ export interface MatchConfig {
   startTimeMs?: number;
   mapWidth?: number;
   mapHeight?: number;
+  modifiers?: Partial<GameModifiers>;
 }
 
 export interface FeedRecord extends FeedEntryView {
@@ -198,6 +200,7 @@ export interface MatchState {
   seed: string;
   subSeed: number;
   turn: number;
+  modifiers?: GameModifiers;
   maxTurns: number;
   phase: 'active' | 'paused' | 'ended';
   deadlineMs: number;

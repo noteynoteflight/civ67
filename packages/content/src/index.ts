@@ -979,3 +979,46 @@ export const COURSES: Record<CourseId, { id: CourseId; name: string; description
     description: '+35% производства поселенцев и 18 стартового производства новым городам',
   },
 };
+
+export const MAP_TYPES: readonly { id: 'continents' | 'pangaea' | 'archipelago' | 'inland_sea' | 'highlands' | 'twin_worlds'; name: string; description: string }[] = [
+  { id: 'continents', name: 'Континенты', description: 'Классический материк с заливами и полуостровами' },
+  { id: 'pangaea', name: 'Пангея', description: 'Единый большой континент — быстрый контакт и войны' },
+  { id: 'archipelago', name: 'Архипелаг', description: 'Острова и проливы — ставка на флот и побережья' },
+  { id: 'inland_sea', name: 'Внутреннее море', description: 'Кольцо земель вокруг центрального моря' },
+  { id: 'highlands', name: 'Нагорье', description: 'Горы, перевалы и холмы — сильная оборона' },
+  { id: 'twin_worlds', name: 'Два мира', description: 'Два крупных материка, разделённых проливом' },
+];
+
+export const MAP_SIZE_PRESETS: readonly { id: 'auto' | 'small' | 'medium' | 'large'; name: string; hint: string }[] = [
+  { id: 'auto', name: 'Авто', hint: 'По числу игроков' },
+  { id: 'small', name: 'Малая', hint: '32×22 · быстро' },
+  { id: 'medium', name: 'Средняя', hint: '44×30 · баланс' },
+  { id: 'large', name: 'Большая', hint: '56×36 · простор' },
+];
+
+export const WATER_LEVELS: readonly { id: 'low' | 'normal' | 'high'; name: string }[] = [
+  { id: 'low', name: 'Низкий' },
+  { id: 'normal', name: 'Средний' },
+  { id: 'high', name: 'Высокий' },
+];
+
+export const RESOURCE_DENSITIES: readonly { id: 'scarce' | 'normal' | 'abundant'; name: string }[] = [
+  { id: 'scarce', name: 'Редкие' },
+  { id: 'normal', name: 'Обычные' },
+  { id: 'abundant', name: 'Обильные' },
+];
+
+export const BOT_DIFFICULTIES: readonly { id: 'easy' | 'normal' | 'hard' | 'deity'; name: string; hint: string }[] = [
+  { id: 'easy', name: 'Лёгкий', hint: '−25% старта у ботов' },
+  { id: 'normal', name: 'Норма', hint: 'Равные условия' },
+  { id: 'hard', name: 'Тяжёлый', hint: '+60 зол. и +1 нау. ботам' },
+  { id: 'deity', name: 'Бог', hint: '+120 зол., +2 нау., +1 пр.' },
+];
+
+export const DEAL_KIND_LABELS: Record<string, string> = {
+  exchange: 'Обмен ресурсами',
+  trade_route: 'Торговый путь',
+  open_borders: 'Открытые границы',
+  non_aggression: 'Пакт о ненападении',
+  peace: 'Мирный договор',
+};

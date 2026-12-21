@@ -72,16 +72,88 @@ function findLandConnected(tiles: Record<string, TileState>, starts: Coord[]): b
   return starts.every((s) => visited.has(tileKey(s[0], s[1])));
 }
 
+export interface MapGenOptions {
+  mapType?: 'continents' | 'pangaea' | 'archipelago' | 'inland_sea' | 'highlands' | 'twin_worlds';
+  mapSize?: 'auto' | 'small' | 'medium' | 'large';
+  waterLevel?: 'low' | 'normal' | 'high';
+  resourceDensity?: 'scarce' | 'normal' | 'abundant';
+  naturalWonders?: number;
+  ruinsEnabled?: boolean;
+}
+
+export interface MapSummaryStats {
+  landPct: number;
+  mountains: number;
+  resources: number;
+  wonders: number;
+  ruins: number;
+  minStartDist: number;
+}
+
+export function summarizeGeneratedMap(map: GeneratedMap): MapSummaryStats {
+  const all = Object.values(map.tiles);
+  const total = Math.max(1, all.length);
+  let land = 0;
+  let mountains = 0;
+  let resources = 0;
+  let wonders = 0;
+  let ruins = 0;
+  for (const t of all) {
+    if (t.terrain !== 'ocean' && t.terrain !== 'coast') land++;
+    if (t.terrain === 'mountain') mountains++;
+    if (t.resource) resources++;
+    if (t.naturalWonder) wonders++;
+    if (t.ruins) ruins++;
+  }
+  let minStartDist = 0;
+  if (map.starts.length >= 2) {
+    minStartDist = 999;
+    for (let i = 0; i < map.starts.length; i++) {
+      for (let j = i + 1; j < map.starts.length; j++) {
+        minStartDist = Math.min(minStartDist, hexDist(map.starts[i]!, map.starts[j]!));
+      }
+    }
+    if (minStartDist === 999) minStartDist = 0;
+  }
+  return {
+    landPct: Math.round((land / total) * 100),
+    mountains,
+    resources,
+    wonders,
+    ruins,
+    minStartDist,
+  };
+}
+
+function resolveDimensions(playerCount: number, mapSize?: MapGenOptions['mapSize'], overrideW?: number, overrideH?: number) {
+  const base = getMapSizeForPlayers(playerCount);
+  if (overrideW && overrideH) return { width: overrideW, height: overrideH, minCapitalDist: base.minCapitalDist };
+  if (mapSize === 'small') return { width: 32, height: 22, minCapitalDist: 9 };
+  if (mapSize === 'medium') return { width: 44, height: 30, minCapitalDist: 10 };
+  if (mapSize === 'large') return { width: 56, height: 36, minCapitalDist: 11 };
+  return base;
+}
+
 export function generateMap(
   playerCount: number,
   seed: string,
   overrideWidth?: number,
   overrideHeight?: number,
+  options?: MapGenOptions,
 ): GeneratedMap {
-  const spec = getMapSizeForPlayers(playerCount);
+  const mapType = options?.mapType ?? 'continents';
+  const waterLevel = options?.waterLevel ?? 'normal';
+  const resourceDensity = options?.resourceDensity ?? 'normal';
+  const ruinsEnabled = options?.ruinsEnabled ?? true;
+  const spec = resolveDimensions(playerCount, options?.mapSize, overrideWidth, overrideHeight);
   const width = overrideWidth ?? spec.width;
   const height = overrideHeight ?? spec.height;
   const minCapDist = Math.min(spec.minCapitalDist, Math.floor(Math.min(width, height) * 0.55));
+  const waterOffset = waterLevel === 'low' ? -0.09 : waterLevel === 'high' ? 0.1 : 0;
+  const seaLevel = 0.23 + waterOffset;
+  const coastLevel = 0.31 + waterOffset;
+  const resChance = resourceDensity === 'scarce' ? 0.08 : resourceDensity === 'abundant' ? 0.22 : 0.14;
+  const requireConnected = mapType !== 'archipelago' && mapType !== 'twin_worlds';
 
   for (let subSeed = 0; subSeed < 100; subSeed++) {
     const seedStr = `${seed}#${subSeed}`;
@@ -98,21 +170,54 @@ export function generateMap(
         const nx = (col - cx) / (cx || 1);
         const ny = (row - cy) / (cy || 1);
         const edgeDist = Math.sqrt(nx * nx * 0.92 + ny * ny * 1.05);
-        const h = fbm(col * 0.14, row * 0.14, seedHash) * 0.85 + 0.15 - Math.max(0, edgeDist - 0.66) * 1.15;
+        const nBase = fbm(col * 0.14, row * 0.14, seedHash);
+        const nDetail = fbm(col * 0.24 + 19, row * 0.24 + 7, seedHash + 211);
         const m = fbm(col * 0.18 + 31, row * 0.18 + 17, seedHash + 503);
 
-        // Keep outer ring ocean/coast for clean continent with bays
+        let h: number;
+        switch (mapType) {
+          case 'pangaea':
+            h = nBase * 0.72 + 0.34 - Math.max(0, edgeDist - 0.72) * 1.25;
+            break;
+          case 'archipelago':
+            h = nBase * 0.48 + nDetail * 0.56 - 0.14 - Math.max(0, edgeDist - 0.78) * 0.9;
+            break;
+          case 'inland_sea': {
+            // Land ring framing a central Mediterranean sea
+            const ring = Math.max(0, 1 - Math.abs(edgeDist - 0.58) * 2.1);
+            const innerHole = edgeDist < 0.36 ? (0.36 - edgeDist) * 1.85 : 0;
+            h = nBase * 0.6 + ring * 0.38 - innerHole - Math.max(0, edgeDist - 0.85) * 1.1;
+            break;
+          }
+          case 'highlands':
+            h = nBase * 0.7 + 0.42 + (nDetail - 0.45) * 0.32 - Math.max(0, edgeDist - 0.88) * 1.0;
+            break;
+          case 'twin_worlds': {
+            // Two lush continents separated by a north-south strait
+            const strait = Math.exp(-(nx * nx) / 0.045) * 0.62;
+            h = nBase * 0.8 + 0.24 - strait - Math.max(0, edgeDist - 0.76) * 1.1;
+            break;
+          }
+          case 'continents':
+          default:
+            h = nBase * 0.85 + 0.15 - Math.max(0, edgeDist - 0.66) * 1.15;
+            break;
+        }
+
+        // Keep outer ring ocean/coast for clean atlas frame
         const isBorder = col === 0 || col === width - 1 || row === 0 || row === height - 1;
+        const mntCut = mapType === 'highlands' ? 0.66 : 0.77;
+        const hillCut = mapType === 'highlands' ? 0.5 : 0.63;
         let terrain: TerrainId;
-        if (isBorder || h < 0.23) {
+        if (isBorder || (mapType !== 'highlands' && h < seaLevel) || (mapType === 'highlands' && h < seaLevel - 0.08)) {
           terrain = 'ocean';
-        } else if (h < 0.31) {
+        } else if (h < coastLevel) {
           terrain = 'coast';
-        } else if (h > 0.77 && m > 0.55) {
+        } else if (h > mntCut && m > (mapType === 'highlands' ? 0.42 : 0.55)) {
           terrain = 'mountain';
-        } else if (h > 0.63 || m > 0.72) {
+        } else if (h > hillCut || m > (mapType === 'highlands' ? 0.62 : 0.72)) {
           terrain = 'hills';
-        } else if (m < 0.26 && Math.abs(ny) < 0.55) {
+        } else if (m < 0.26 && Math.abs(ny) < 0.55 && mapType !== 'highlands') {
           terrain = 'desert';
         } else if (m > 0.48 && h > 0.36) {
           terrain = 'forest';
@@ -194,7 +299,7 @@ export function generateMap(
     const resourceIds = Object.keys(RESOURCES) as ResourceId[];
     const landTiles = Object.values(tiles).filter((t) => TERRAINS[t.terrain].settleable || t.terrain === 'coast');
     for (const tile of landTiles) {
-      if (rng() > 0.14) continue;
+      if (rng() > resChance) continue;
       const eligible = resourceIds.filter((rid) => RESOURCES[rid].terrains.includes(tile.terrain));
       if (eligible.length === 0) continue;
       tile.resource = eligible[Math.floor(rng() * eligible.length)]!;
@@ -238,14 +343,14 @@ export function generateMap(
           minPair = Math.min(minPair, hexDist(picked[i]!, picked[j]!));
         }
       }
-      if (minPair > bestScore && findLandConnected(tiles, picked)) {
+      if (minPair > bestScore && (!requireConnected || subSeed > 40 || findLandConnected(tiles, picked))) {
         bestScore = minPair;
         bestStarts = picked;
       }
     }
 
     if (bestStarts.length < playerCount) continue;
-    if (bestScore < Math.max(6, minCapDist - (subSeed > 20 ? 3 : 0))) continue;
+    if (bestScore < Math.max(5, minCapDist - (subSeed > 20 ? 3 : 0))) continue;
 
     // Guarantee starting ring yields (2 tiles food>=2, 1 tile prod>=2), nearby luxury & iron/horses
     const luxuries: ResourceId[] = ['silk', 'wine', 'spices', 'gems', 'fur', 'incense'];
@@ -312,24 +417,27 @@ export function generateMap(
     }
 
     // Scatter Ancient Ruins away from starting capitals (Civ-style exploration rewards)
-    const ruinsCandidates = Object.values(tiles).filter((t) => {
-      if (!TERRAINS[t.terrain].passableLand || t.resource) return false;
-      return bestStarts.every((s) => hexDist(s, [t.q, t.r]) >= 3);
-    });
-    const targetRuins = Math.min(ruinsCandidates.length, Math.max(6, playerCount * 4));
-    let placedRuins = 0;
-    for (let attempt = 0; attempt < ruinsCandidates.length * 2 && placedRuins < targetRuins; attempt++) {
-      const c = ruinsCandidates[Math.floor(rng() * ruinsCandidates.length)]!;
-      if (c.ruins) continue;
-      const tooClose = Object.values(tiles).some((o) => o.ruins && hexDist([o.q, o.r], [c.q, c.r]) < 3);
-      if (tooClose) continue;
-      c.ruins = true;
-      placedRuins++;
+    if (ruinsEnabled) {
+      const ruinsCandidates = Object.values(tiles).filter((t) => {
+        if (!TERRAINS[t.terrain].passableLand || t.resource) return false;
+        return bestStarts.every((s) => hexDist(s, [t.q, t.r]) >= 3);
+      });
+      const targetRuins = Math.min(ruinsCandidates.length, Math.max(6, playerCount * 4));
+      let placedRuins = 0;
+      for (let attempt = 0; attempt < ruinsCandidates.length * 2 && placedRuins < targetRuins; attempt++) {
+        const c = ruinsCandidates[Math.floor(rng() * ruinsCandidates.length)]!;
+        if (c.ruins) continue;
+        const tooClose = Object.values(tiles).some((o) => o.ruins && hexDist([o.q, o.r], [c.q, c.r]) < 3);
+        if (tooClose) continue;
+        c.ruins = true;
+        placedRuins++;
+      }
     }
 
     // Place Natural Wonders (distinctive Civ exploration landmarks)
     const wonderOrder = NATURAL_WONDERS.slice().sort(() => rng() - 0.5);
-    const targetWonders = Math.min(wonderOrder.length, playerCount <= 2 ? 2 : playerCount <= 4 ? 3 : 4);
+    const defaultWonders = playerCount <= 2 ? 2 : playerCount <= 4 ? 3 : 4;
+    const targetWonders = Math.min(wonderOrder.length, options?.naturalWonders ?? defaultWonders);
     const placedWonderCoords: Coord[] = [];
     for (let wi = 0; wi < targetWonders; wi++) {
       const wDef = wonderOrder[wi]!;

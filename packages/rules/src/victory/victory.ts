@@ -22,8 +22,12 @@ export function checkVictoryConditionForSeat(
   const seat = state.seats[seatId];
   if (!seat || !seat.alive) return null;
 
+  const allowSci = state.modifiers?.victoryScience ?? true;
+  const allowCul = state.modifiers?.victoryCulture ?? true;
+  const allowConq = state.modifiers?.victoryConquest ?? true;
+
   // Science: spaceport intact + 3 modules completed
-  if (seat.spaceportCityId && seat.modulesDone.length >= 3) {
+  if (allowSci && seat.spaceportCityId && seat.modulesDone.length >= 3) {
     const sp = state.cities[seat.spaceportCityId];
     if (sp && sp.owner === seatId && sp.projectsCompleted.includes('spaceport')) {
       return { kind: 'science', cityName: sp.name, cityCoord: [sp.q, sp.r] };
@@ -31,7 +35,7 @@ export function checkVictoryConditionForSeat(
   }
 
   // Culture: 2 finished branches + comms + intact world fair
-  if (seat.worldFairCityId && seat.techs.includes('comms') && countFinishedBranches(state, seatId) >= 2) {
+  if (allowCul && seat.worldFairCityId && seat.techs.includes('comms') && countFinishedBranches(state, seatId) >= 2) {
     const wf = state.cities[seat.worldFairCityId];
     if (wf && wf.owner === seatId && wf.projectsCompleted.includes('world_fair')) {
       return { kind: 'culture', cityName: wf.name, cityCoord: [wf.q, wf.r] };
@@ -39,14 +43,16 @@ export function checkVictoryConditionForSeat(
   }
 
   // Conquest: hold own original capital + strictly more than half of all original capitals
-  const allOrigIds = state.seatOrder;
-  const threshold = Math.floor(allOrigIds.length / 2) + 1;
-  const myCities = Object.values(state.cities).filter((c) => c.owner === seatId);
-  const holdsOwnCapital = myCities.some((c) => c.originalCapitalOf === seatId);
-  const capitalsHeld = myCities.filter((c) => c.originalCapitalOf !== null);
-  if (holdsOwnCapital && capitalsHeld.length >= threshold) {
-    const ownCap = myCities.find((c) => c.originalCapitalOf === seatId)!;
-    return { kind: 'conquest', cityName: ownCap.name, cityCoord: [ownCap.q, ownCap.r] };
+  if (allowConq) {
+    const allOrigIds = state.seatOrder;
+    const threshold = Math.floor(allOrigIds.length / 2) + 1;
+    const myCities = Object.values(state.cities).filter((c) => c.owner === seatId);
+    const holdsOwnCapital = myCities.some((c) => c.originalCapitalOf === seatId);
+    const capitalsHeld = myCities.filter((c) => c.originalCapitalOf !== null);
+    if (holdsOwnCapital && capitalsHeld.length >= threshold) {
+      const ownCap = myCities.find((c) => c.originalCapitalOf === seatId)!;
+      return { kind: 'conquest', cityName: ownCap.name, cityCoord: [ownCap.q, ownCap.r] };
+    }
   }
 
   return null;

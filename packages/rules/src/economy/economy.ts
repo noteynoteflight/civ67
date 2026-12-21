@@ -364,6 +364,14 @@ export function computeCityYields(state: MatchState, city: CityState): {
   if (city.wonders.includes('opera')) culture += 8;
   if (seat.wondersBuilt.includes('gardens') && oldest.has(city.id)) food += 2;
   if (city.isCapital) {
+    // Classic Palace base gold income so Turn 1 empires never stall at +0 gold/turn
+    gold += 1;
+    if (seat.controller === 'bot' && state.modifiers?.botDifficulty === 'hard') {
+      science += 1;
+    } else if (seat.controller === 'bot' && state.modifiers?.botDifficulty === 'deity') {
+      science += 2;
+      production += 1;
+    }
     if (seat.wondersBuilt.includes('lighthouse')) gold += 3;
     if (seat.policies.enlightenment >= 1) science += 2;
     if (seat.nation === 'babylon') science += 2;

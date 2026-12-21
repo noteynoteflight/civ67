@@ -1766,7 +1766,7 @@ function Canvas2DHexMap({
             }
           }
 
-          if (ly.yields && !lowDetail && !tile.city && tile.terrain && !tile.naturalWonder) {
+          if (ly.yields && !lowDetail && !tile.city && tile.terrain && !tile.naturalWonder && !v.units.some((u) => u.q === tile.q && u.r === tile.r)) {
             const td = TERRAINS[tile.terrain as TerrainId];
             const pillW = 38;
             const pillH = 13;

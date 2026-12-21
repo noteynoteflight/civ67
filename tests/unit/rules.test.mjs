@@ -496,3 +496,33 @@ test('Natural Wonders spawn on map and reward discoverer privately without leaki
 });
 
 
+
+test('all 6 map types generate cleanly and respect custom modifiers', () => {
+  const types = ['continents', 'pangaea', 'archipelago', 'inland_sea', 'highlands', 'twin_worlds'];
+  for (const mapType of types) {
+    const s = createMatch(
+      {
+        id: `map-${mapType}`,
+        seats: [
+          { id: 's1', displayName: 'Игрок', nation: 'rome', controller: 'human' },
+          { id: 's2', displayName: 'Бот', nation: 'greece', controller: 'bot' },
+        ],
+        modifiers: {
+          mapType,
+          startingGold: 150,
+          extraScout: true,
+          ruinsEnabled: false,
+          naturalWonders: 0,
+          botDifficulty: 'deity',
+        },
+      },
+      `TEST-${mapType}`,
+    );
+    assert.equal(s.seats.s1.gold, 150, `${mapType}: human startingGold`);
+    assert.equal(s.seats.s2.gold, 270, `${mapType}: deity bot gets +120 gold`);
+    const s1Scouts = Object.values(s.units).filter((u) => u.owner === 's1' && u.type === 'scout').length;
+    assert.equal(s1Scouts, 2, `${mapType}: extraScout adds a second scout`);
+    assert.equal(Object.values(s.tiles).filter((t) => t.ruins).length, 0, `${mapType}: ruinsEnabled=false removes ruins`);
+    assert.equal(Object.values(s.tiles).filter((t) => t.naturalWonder).length, 0, `${mapType}: naturalWonders=0 removes wonders`);
+  }
+});

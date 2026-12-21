@@ -566,6 +566,86 @@ export interface PlayerView {
   };
 }
 
+export const MapTypeSchema = z.enum([
+  'continents',
+  'pangaea',
+  'archipelago',
+  'inland_sea',
+  'highlands',
+  'twin_worlds',
+]);
+export type MapType = z.infer<typeof MapTypeSchema>;
+
+export const MapSizePresetSchema = z.enum(['auto', 'small', 'medium', 'large']);
+export type MapSizePreset = z.infer<typeof MapSizePresetSchema>;
+
+export const WaterLevelSchema = z.enum(['low', 'normal', 'high']);
+export type WaterLevel = z.infer<typeof WaterLevelSchema>;
+
+export const ResourceDensitySchema = z.enum(['scarce', 'normal', 'abundant']);
+export type ResourceDensity = z.infer<typeof ResourceDensitySchema>;
+
+export const BotDifficultySchema = z.enum(['easy', 'normal', 'hard', 'deity']);
+export type BotDifficulty = z.infer<typeof BotDifficultySchema>;
+
+export const GameModifiersSchema = z.object({
+  mapType: MapTypeSchema.default('continents'),
+  mapSize: MapSizePresetSchema.default('auto'),
+  waterLevel: WaterLevelSchema.default('normal'),
+  resourceDensity: ResourceDensitySchema.default('normal'),
+  naturalWonders: z.number().int().min(0).max(4).default(3),
+  ruinsEnabled: z.boolean().default(true),
+  startingGold: z.number().int().min(0).max(500).default(45),
+  extraScout: z.boolean().default(false),
+  botDifficulty: BotDifficultySchema.default('normal'),
+  victoryScience: z.boolean().default(true),
+  victoryCulture: z.boolean().default(true),
+  victoryConquest: z.boolean().default(true),
+});
+export type GameModifiers = z.infer<typeof GameModifiersSchema>;
+
+export const DEFAULT_GAME_MODIFIERS: GameModifiers = {
+  mapType: 'continents',
+  mapSize: 'auto',
+  waterLevel: 'normal',
+  resourceDensity: 'normal',
+  naturalWonders: 3,
+  ruinsEnabled: true,
+  startingGold: 45,
+  extraScout: false,
+  botDifficulty: 'normal',
+  victoryScience: true,
+  victoryCulture: true,
+  victoryConquest: true,
+};
+
+export interface MapPreviewTile {
+  q: number;
+  r: number;
+  t: string; // terrain id
+  rv?: boolean;
+  rs?: boolean;
+  nw?: string;
+  ru?: boolean;
+}
+
+export interface MapPreviewResponse {
+  width: number;
+  height: number;
+  seed: string;
+  mapType: MapType;
+  tiles: MapPreviewTile[];
+  starts: Coord[];
+  stats: {
+    landPct: number;
+    mountains: number;
+    resources: number;
+    wonders: number;
+    ruins: number;
+    minStartDist: number;
+  };
+}
+
 export interface RoomLobbyInfo {
   roomId: string;
   phase: 'lobby' | 'loading' | 'active' | 'paused' | 'ended';
@@ -575,6 +655,7 @@ export interface RoomLobbyInfo {
   maxTurns: number;
   firstHalfSec: number;
   secondHalfSec: number;
+  modifiers?: GameModifiers;
   seats: {
     id: string;
     displayName: string;
@@ -612,6 +693,7 @@ export const ClientWsMessageSchema = z.discriminatedUnion('kind', [
     firstHalfSec: z.number().int().min(15).max(300).optional(),
     secondHalfSec: z.number().int().min(15).max(300).optional(),
     seed: z.string().min(1).max(64).optional(),
+    modifiers: GameModifiersSchema.partial().optional(),
   }),
   z.object({
     kind: z.literal('LOBBY_START'),

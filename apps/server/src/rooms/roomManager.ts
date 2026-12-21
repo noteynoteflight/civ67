@@ -2,13 +2,15 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { getBotPersona, planBotAction, type BotPersona } from '@veka/bots';
 import { MAX_TURNS, NATIONS, RULES_VERSION, type NationId } from '@veka/content';
-import type {
-  ClientWsMessage,
-  Command,
-  ErrorCode,
-  FeedEntryView,
-  RoomLobbyInfo,
-  ServerWsMessage,
+import {
+  DEFAULT_GAME_MODIFIERS,
+  type ClientWsMessage,
+  type Command,
+  type ErrorCode,
+  type FeedEntryView,
+  type GameModifiers,
+  type RoomLobbyInfo,
+  type ServerWsMessage,
 } from '@veka/protocol';
 import {
   applyCommand,
@@ -40,6 +42,7 @@ interface RoomInternal {
   desiredBots: number;
   firstHalfSec: number;
   secondHalfSec: number;
+  modifiers: GameModifiers;
   phase: 'lobby' | 'loading' | 'active' | 'paused' | 'ended';
   lobbySeats: LobbySeat[];
   state: MatchState | null;
@@ -106,6 +109,7 @@ export class RoomManager {
           desiredBots: lobby.seats.filter((s) => s.controller === 'bot').length,
           firstHalfSec: lobby.firstHalfSec,
           secondHalfSec: lobby.secondHalfSec,
+          modifiers: { ...DEFAULT_GAME_MODIFIERS, ...(lobby.modifiers ?? {}) },
           phase: state ? state.phase : lobby.phase,
           lobbySeats: lobby.seats.map((s) => ({
             ...s,
@@ -143,6 +147,7 @@ export class RoomManager {
       maxTurns: room.maxTurns,
       firstHalfSec: room.firstHalfSec,
       secondHalfSec: room.secondHalfSec,
+      modifiers: { ...room.modifiers },
       seats: room.lobbySeats.map((s) => ({ ...s })),
     };
   }
@@ -174,6 +179,7 @@ export class RoomManager {
     secondHalfSec?: number;
     seed?: string;
     quickStart?: boolean;
+    modifiers?: Partial<GameModifiers>;
   }): { roomId: string; inviteCode: string; seatId: string; resumeToken: string; lobby: RoomLobbyInfo } {
     const roomId = makeCode(6);
     const inviteCode = makeCode(8);
@@ -182,6 +188,7 @@ export class RoomManager {
     const secondHalfSec = Math.max(15, Math.min(300, opts.secondHalfSec ?? 90));
     const maxSeats = Math.max(2, Math.min(8, opts.maxSeats ?? 4));
     const maxTurns = Math.max(40, Math.min(250, opts.maxTurns ?? MAX_TURNS));
+    const modifiers: GameModifiers = { ...DEFAULT_GAME_MODIFIERS, ...(opts.modifiers ?? {}) };
     const chosenNation: NationId =
       opts.nation && NATIONS.some((n) => n.id === opts.nation) ? opts.nation : 'rome';
 
@@ -210,6 +217,7 @@ export class RoomManager {
       desiredBots,
       firstHalfSec,
       secondHalfSec,
+      modifiers,
       phase: 'lobby',
       lobbySeats,
       state: null,
@@ -509,6 +517,14 @@ export class RoomManager {
         if (msg.secondHalfSec !== undefined) room.secondHalfSec = msg.secondHalfSec;
         if (msg.maxTurns !== undefined) room.maxTurns = msg.maxTurns;
         if (msg.seed !== undefined) room.seed = msg.seed.trim() || room.seed;
+        if (msg.modifiers) {
+          const next: GameModifiers = { ...room.modifiers };
+          (Object.keys(msg.modifiers) as (keyof GameModifiers)[]).forEach((k) => {
+            const v = msg.modifiers![k];
+            if (v !== undefined) (next as Record<string, unknown>)[k] = v;
+          });
+          room.modifiers = next;
+        }
         if (msg.botCount !== undefined) {
           room.desiredBots = Math.max(0, Math.min(7, msg.botCount));
           this.syncBots(room.lobbySeats, room.desiredBots);
@@ -553,6 +569,7 @@ export class RoomManager {
         secondHalfSec: room.secondHalfSec,
         hostSeatId: room.hostSeatId,
         startTimeMs: Date.now(),
+        modifiers: room.modifiers,
       },
       room.seed,
     );

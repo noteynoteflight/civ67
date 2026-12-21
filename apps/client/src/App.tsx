@@ -32,12 +32,22 @@ import {
   type TechId,
   type TerrainId,
 } from '@veka/content';
-import type { Command, Coord, FeedEntryView, PlayerView, RoomLobbyInfo, ServerWsMessage } from '@veka/protocol';
+import {
+  DEFAULT_GAME_MODIFIERS,
+  type Command,
+  type Coord,
+  type FeedEntryView,
+  type GameModifiers,
+  type PlayerView,
+  type RoomLobbyInfo,
+  type ServerWsMessage,
+} from '@veka/protocol';
 import { sfx } from './audio/sfx';
 import { HexMapCanvas, type CameraState, type MapLayers, type MapPulse } from './map/HexMapCanvas';
 import { Minimap } from './map/Minimap';
 import { axialToPixel, getCityEnemiesInRange, hexDist, previewCombatForecast, tileKey } from './map/hexMath';
 import { VekaWsClient } from './network/wsClient';
+import { CustomLobbyScreen, EntryFolioScreen } from './ui/EntryAndLobby';
 import { GameModals, type ModalId } from './ui/GameModals';
 import { Icon, NationCrest, UnitGlyph, type IconName } from './ui/Icons';
 
@@ -103,6 +113,8 @@ export function App() {
   const [pickedNation, setPickedNation] = useState<NationId>('rome');
   const [botCount, setBotCount] = useState(3);
   const [maxTurns, setMaxTurns] = useState<number>(MAX_TURNS);
+  const [seed, setSeed] = useState<string>('ATLAS1');
+  const [modifiers, setModifiers] = useState<GameModifiers>({ ...DEFAULT_GAME_MODIFIERS });
   const [joinRoomId, setJoinRoomId] = useState(() => new URLSearchParams(window.location.search).get('room') ?? '');
   const [joinInvite, setJoinInvite] = useState(() => new URLSearchParams(window.location.search).get('invite') ?? '');
   const [busy, setBusy] = useState(false);
@@ -379,6 +391,8 @@ export function App() {
           nation: pickedNation,
           botCount,
           maxTurns,
+          seed: seed.trim() || undefined,
+          modifiers,
           quickStart,
         }),
       });
@@ -602,11 +616,15 @@ export function App() {
           jumpToCoord([cap.q, cap.r], '#dfc282');
         }
       } else if (!modal && selectedUnit && selectedUnit.owner === view.mySeatId && view.phase === 'active') {
+        const autoNext = () => {
+          window.setTimeout(() => cycleFreeUnit(), 180);
+        };
         if ((lower === 'f' || lower === 'h') && !selectedUnit.civilian) {
           e.preventDefault();
           sfx.fortify();
           sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
           if (lower === 'h') showToast('Отряд укреплён для ускоренного лечения');
+          autoNext();
         } else if (lower === 'e') {
           e.preventDefault();
           sfx.click();
@@ -616,6 +634,7 @@ export function App() {
             revision: selectedUnit.revision,
             enabled: !selectedUnit.autoExplore,
           } as Omit<Command, 'id' | 'turn'>);
+          if (!selectedUnit.autoExplore) autoNext();
         } else if (lower === 'b' && selectedUnit.type === 'settler') {
           e.preventDefault();
           sfx.found();
@@ -624,6 +643,7 @@ export function App() {
           e.preventDefault();
           sfx.click();
           sendCommand({ type: 'SKIP', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+          autoNext();
         } else if (lower === 'u') {
           const opts = UNIT_TYPES[selectedUnit.type as keyof typeof UNIT_TYPES]?.upgradesTo.filter((ut) => {
             const def = UNIT_TYPES[ut];
@@ -760,6 +780,9 @@ export function App() {
     } else if (ownCity) {
       setSelectedCityId(ownCity.id);
       setSelectedUnitId(null);
+    } else if (unitsHere.length > 0 && !t.city) {
+      setSelectedUnitId(unitsHere[0]!.id);
+      setSelectedCityId(null);
     } else {
       setSelectedUnitId(null);
       setSelectedCityId(null);
@@ -845,270 +868,54 @@ export function App() {
     }
   };
 
-  // --- SCREEN 1: Entry Form (Engraved Brass Atlas) ---
+  // --- SCREEN 1: Entry Form (Warm Illuminated Parchment Atlas) ---
   if (!token) {
     return (
-      <div className="lobby-screen">
-        <div className="lobby-card wide">
-          <div className="lobby-title">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <Icon name="compass" size={30} style={{ color: 'var(--brass)' }} strokeWidth={1.4} />
-              <h1>ВЕКА</h1>
-            </div>
-            <span className="ctx-sub">Одновременная 4X-стратегия · {NATIONS.length} держав · {maxTurns} ходов</span>
-          </div>
-
-          <div className="grid-3">
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span className="ctx-sub">Имя правителя</span>
-              <input className="input" value={playerName} onChange={(e) => setPlayerName(e.target.value)} maxLength={24} />
-            </label>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span className="ctx-sub">Темп партии (ходов)</span>
-              <div className="pace-group">
-                {[60, 90, 120, 200].map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    className={`pace-btn tabular ${maxTurns === v ? 'active' : ''}`}
-                    onClick={() => {
-                      setMaxTurns(v);
-                      sfx.click();
-                    }}
-                  >
-                    {v}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span className="ctx-sub tabular">Соперников-ботов: <strong style={{ color: 'var(--text-main)' }}>{botCount}</strong></span>
-              <input type="range" min={1} max={7} value={botCount} onChange={(e) => setBotCount(Number(e.target.value))} style={{ marginTop: 6 }} />
-            </label>
-          </div>
-
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span className="ctx-sub">Выберите державу ({NATIONS.length})</span>
-              <button
-                type="button"
-                className="btn btn-xs"
-                onClick={() => {
-                  const pick = NATIONS[Math.floor(Math.random() * NATIONS.length)]!;
-                  setPickedNation(pick.id);
-                  sfx.click();
-                }}
-              >
-                <Icon name="spark" size={12} /> Случайная
-              </button>
-            </div>
-            <div className="nation-grid compact">
-              {NATIONS.map((n) => (
-                <button
-                  key={n.id}
-                  className={`nation-chip compact ${pickedNation === n.id ? 'selected' : ''}`}
-                  onClick={() => {
-                    setPickedNation(n.id);
-                    sfx.click();
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <NationCrest nation={n.id} color={n.color} size={20} />
-                    <span className="serif" style={{ fontWeight: 700, fontSize: 15 }}>{n.name}</span>
-                  </div>
-                  <div className="ctx-sub" style={{ fontSize: 10.5, lineHeight: 1.25 }}>{n.traitDescription}</div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button className="btn primary" style={{ minHeight: 38, padding: '6px 18px', fontSize: 13.5 }} disabled={busy} onClick={() => createRoom(true)}>
-              <Icon name="play" size={14} /> Быстрая игра с ботами
-            </button>
-            <button className="btn gold" style={{ minHeight: 38, padding: '6px 16px', fontSize: 13.5 }} disabled={busy} onClick={() => createRoom(false)}>
-              Создать комнату для друзей
-            </button>
-          </div>
-
-          <div className="join-row">
-            <span className="ctx-sub" style={{ fontWeight: 600, marginRight: 4 }}>По приглашению:</span>
-            <input
-              className="input"
-              style={{ width: 132 }}
-              placeholder="Код комнаты"
-              value={joinRoomId}
-              onChange={(e) => setJoinRoomId(e.target.value.toUpperCase())}
-            />
-            <input
-              className="input"
-              style={{ flex: 1, minWidth: 140 }}
-              placeholder="Код приглашения (если есть)"
-              value={joinInvite}
-              onChange={(e) => setJoinInvite(e.target.value.toUpperCase())}
-            />
-            <button className="btn" disabled={busy} onClick={joinExisting}>
-              Войти
-            </button>
-          </div>
-
-          {entryError && (
-            <div style={{ color: 'var(--danger-bright)', fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Icon name="alert" size={14} /> {entryError}
-            </div>
-          )}
-        </div>
-      </div>
+      <EntryFolioScreen
+        playerName={playerName}
+        setPlayerName={setPlayerName}
+        pickedNation={pickedNation}
+        setPickedNation={setPickedNation}
+        botCount={botCount}
+        setBotCount={setBotCount}
+        maxTurns={maxTurns}
+        setMaxTurns={setMaxTurns}
+        seed={seed}
+        setSeed={setSeed}
+        modifiers={modifiers}
+        setModifiers={setModifiers}
+        joinRoomId={joinRoomId}
+        setJoinRoomId={setJoinRoomId}
+        joinInvite={joinInvite}
+        setJoinInvite={setJoinInvite}
+        busy={busy}
+        entryError={entryError}
+        onCreateRoom={createRoom}
+        onJoinExisting={joinExisting}
+      />
     );
   }
 
-  // --- SCREEN 2: Lobby ---
+  // --- SCREEN 2: Custom Lobby (Warm Parchment Atlas) ---
   if (lobby && !view) {
-    const isHost = mySeatId === lobby.hostSeatId;
     const shareUrl = `${window.location.origin}/?room=${lobby.roomId}${inviteCode ? `&invite=${inviteCode}` : ''}`;
-    const lobbyMaxTurns = lobby.maxTurns ?? MAX_TURNS;
-    const firstHalfEnd = Math.ceil(lobbyMaxTurns / 2);
     return (
-      <div className="lobby-screen">
-        <div className="lobby-card wide">
-          <div className="lobby-title">
-            <h1 style={{ fontSize: 32, letterSpacing: '0.04em' }}>Комната {lobby.roomId}</h1>
-            <span className="ctx-sub" style={{ color: connected ? 'var(--ok-bright)' : 'var(--amber)' }}>
-              {connected ? 'В сети' : 'Подключение...'}
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingBottom: 10, borderBottom: '1px solid var(--brass-line)' }}>
-            <div className="ctx-sub tabular">
-              Приглашение: <strong style={{ color: 'var(--text-main)' }}>{inviteCode ?? '—'}</strong> · Зерно: <strong style={{ color: 'var(--text-main)' }}>{lobby.seed}</strong> · Ходов: <strong style={{ color: 'var(--text-main)' }}>{lobbyMaxTurns}</strong>
-            </div>
-            <button
-              className="btn btn-xs gold"
-              onClick={() => {
-                void navigator.clipboard?.writeText(shareUrl);
-                showToast('Ссылка скопирована');
-              }}
-            >
-              <Icon name="copy" size={12} /> Скопировать ссылку
-            </button>
-          </div>
-
-          <table className="data-table">
-            <thead><tr><th>Участник</th><th>Держава</th><th>Тип</th><th>Статус</th></tr></thead>
-            <tbody>
-              {lobby.seats.map((s) => {
-                const nDef = NATION_BY_ID[s.nation as NationId];
-                return (
-                  <tr key={s.id}>
-                    <td>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        {s.displayName}
-                        {s.id === lobby.hostSeatId && <Icon name="crown" size={13} style={{ color: 'var(--gold-bright)' }} />}
-                      </span>
-                    </td>
-                    <td>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        {nDef && <NationCrest nation={nDef.id} color={nDef.color} size={18} />}
-                        {nDef?.name ?? s.nation}
-                      </span>
-                    </td>
-                    <td>{s.controller === 'bot' ? 'Бот' : 'Игрок'}</td>
-                    <td>
-                      {s.ready
-                        ? <span className="status-badge ready"><Icon name="check" size={11} /> Готов</span>
-                        : <span className="ctx-sub">Ожидание</span>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-
-          <div className="nation-grid compact">
-            {NATIONS.map((n) => {
-              const takenByOther = lobby.seats.some((s) => s.id !== mySeatId && s.controller === 'human' && s.nation === n.id);
-              const mine = lobby.seats.find((s) => s.id === mySeatId)?.nation === n.id;
-              return (
-                <button
-                  key={n.id}
-                  disabled={takenByOther}
-                  className={`nation-chip compact ${mine ? 'selected' : ''}`}
-                  onClick={() => wsRef.current?.send({ kind: 'LOBBY_SELECT_NATION', nation: n.id })}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <NationCrest nation={n.id} color={n.color} size={18} />
-                    <strong className="serif" style={{ fontSize: 15 }}>{n.name}</strong>
-                  </div>
-                  <span className="ctx-sub" style={{ fontSize: 11 }}>{n.traitName}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {isHost && (
-            <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-              <label className="ctx-sub">
-                Боты:{' '}
-                <select
-                  className="select"
-                  value={lobby.seats.filter((s) => s.controller === 'bot').length}
-                  onChange={(e) => wsRef.current?.send({ kind: 'LOBBY_CONFIG', botCount: Number(e.target.value) })}
-                >
-                  {[0, 1, 2, 3, 4, 5, 6, 7].map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="ctx-sub">
-                Ходов:{' '}
-                <select
-                  className="select"
-                  value={lobbyMaxTurns}
-                  onChange={(e) => wsRef.current?.send({ kind: 'LOBBY_CONFIG', maxTurns: Number(e.target.value) })}
-                >
-                  <option value={60}>60 (быстрая)</option>
-                  <option value={90}>90 (средняя)</option>
-                  <option value={120}>120 (классическая)</option>
-                  <option value={200}>200 (марафон)</option>
-                </select>
-              </label>
-              <label className="ctx-sub tabular">
-                Ход 1–{firstHalfEnd} (с):{' '}
-                <input
-                  className="input"
-                  style={{ width: 68 }}
-                  type="number"
-                  min={15}
-                  max={300}
-                  value={lobby.firstHalfSec}
-                  onChange={(e) => wsRef.current?.send({ kind: 'LOBBY_CONFIG', firstHalfSec: Number(e.target.value) })}
-                />
-              </label>
-            </div>
-          )}
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-            <button className="btn danger" onClick={leaveRoom}>Выйти</button>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                className="btn"
-                onClick={() => {
-                  const cur = lobby.seats.find((s) => s.id === mySeatId)?.ready ?? false;
-                  wsRef.current?.send({ kind: 'LOBBY_SET_READY', ready: !cur });
-                }}
-              >
-                {lobby.seats.find((s) => s.id === mySeatId)?.ready ? 'Снять готовность' : 'Я готов'}
-              </button>
-              {isHost && (
-                <button className="btn primary" onClick={() => wsRef.current?.send({ kind: 'LOBBY_START' })}>
-                  <Icon name="play" size={14} /> Начать матч
-                </button>
-              )}
-            </div>
-          </div>
-          {toast && <div className="hud-toast">{toast}</div>}
-        </div>
-      </div>
+      <CustomLobbyScreen
+        lobby={lobby}
+        mySeatId={mySeatId}
+        inviteCode={inviteCode}
+        connected={connected}
+        toast={toast}
+        onSelectNation={(nationId) => wsRef.current?.send({ kind: 'LOBBY_SELECT_NATION', nation: nationId })}
+        onConfig={(patch) => wsRef.current?.send({ kind: 'LOBBY_CONFIG', ...patch })}
+        onToggleReady={(ready) => wsRef.current?.send({ kind: 'LOBBY_SET_READY', ready })}
+        onStart={() => wsRef.current?.send({ kind: 'LOBBY_START' })}
+        onLeave={leaveRoom}
+        onCopyLink={() => {
+          void navigator.clipboard?.writeText(shareUrl);
+          showToast('Ссылка скопирована');
+        }}
+      />
     );
   }
 
@@ -1658,6 +1465,44 @@ export function App() {
                       </button>
                     )}
                   </div>
+                  {selectedUnit.owner !== view.mySeatId && (() => {
+                    const oSeat = view.seats.find((s) => s.id === selectedUnit.owner);
+                    const oNat = oSeat ? NATION_BY_ID[oSeat.nation as NationId] : undefined;
+                    if (!oSeat || !oNat) return null;
+                    return (
+                      <div className="faction-dossier-bar" style={{ margin: '5px 0 4px' }}>
+                        <span
+                          style={{
+                            width: 24,
+                            height: 24,
+                            borderRadius: '50%',
+                            background: oNat.color,
+                            border: `1.5px solid ${oNat.secondaryColor}`,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <NationCrest nation={oNat.id} color="#faf4e6" size={14} />
+                        </span>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span>{oNat.name}</span>
+                            <span className="status-badge" style={oSeat.relation === 'war' ? { borderColor: 'var(--danger)', color: 'var(--danger-bright)' } : {}}>
+                              {oSeat.relation === 'war' ? 'Война' : 'Мир'}
+                            </span>
+                          </div>
+                          <div className="ctx-sub" style={{ fontSize: 10.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {oSeat.displayName} · {oNat.traitName}
+                          </div>
+                        </div>
+                        <button className="btn btn-xs" onClick={() => setModal('diplomacy')} title="Открыть дипломатию">
+                          <Icon name="diplomacy" size={12} />
+                        </button>
+                      </div>
+                    );
+                  })()}
                   <div className="hp-bar" style={{ margin: '4px 0' }}>
                     <div
                       className={selectedUnit.hp < 35 ? 'low' : selectedUnit.hp < 65 ? 'mid' : ''}
@@ -1885,131 +1730,254 @@ export function App() {
                     </div>
                   </div>
                 </div>
-                <div className="ctx-actions">
-                  <button className="btn btn-xs gold" onClick={() => setModal('city')}>
-                    <Icon name="production" size={12} /> Постройки / Купить
-                  </button>
-                  <select
-                    className="select"
-                    style={{ fontSize: 12, padding: '2px 6px' }}
-                    value={selectedCity.profile}
-                    onChange={(e) =>
-                      sendCommand({ type: 'PROFILE', city: selectedCity.id, profile: e.target.value as CityProfileId } as Omit<Command, 'id' | 'turn'>)
-                    }
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                  <button
+                    className="btn gold"
+                    style={{ width: '100%', minHeight: 38, fontSize: 13.5, fontWeight: 700, justifyContent: 'center' }}
+                    onClick={() => setModal('city')}
                   >
-                    {CITY_PROFILES.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                  {selectedCity.canShoot ? (
-                    enemiesInRange.length > 0 ? (
+                    <Icon name="production" size={14} /> Открыть стройку / Купить
+                  </button>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <select
+                      className="select"
+                      style={{ flex: 1, fontSize: 12.5, padding: '4px 7px' }}
+                      value={selectedCity.profile}
+                      onChange={(e) =>
+                        sendCommand({ type: 'PROFILE', city: selectedCity.id, profile: e.target.value as CityProfileId } as Omit<Command, 'id' | 'turn'>)
+                      }
+                    >
+                      {CITY_PROFILES.map((p) => (
+                        <option key={p.id} value={p.id}>Фокус: {p.name}</option>
+                      ))}
+                    </select>
+                    {selectedCity.canShoot ? (
+                      enemiesInRange.length > 0 ? (
+                        <button
+                          className={`btn btn-xs danger ${cityShotMode ? 'pulsing' : ''}`}
+                          style={{ minHeight: 30, padding: '4px 10px' }}
+                          title="Выберите цель в радиусе 2 на карте (или ПКМ по врагу)"
+                          onClick={() => {
+                            sfx.click();
+                            setCityShotMode((m) => !m);
+                          }}
+                        >
+                          <Icon name={cityShotMode ? 'close' : 'target'} size={13} />
+                          {cityShotMode ? 'Отмена' : `Выстрел (${enemiesInRange.length})`}
+                        </button>
+                      ) : (
+                        <button className="btn btn-xs" style={{ minHeight: 30 }} disabled title="Врагов в радиусе 2 нет">
+                          <Icon name="target" size={12} /> Нет цели
+                        </button>
+                      )
+                    ) : (
+                      <button className="btn btn-xs" style={{ minHeight: 30 }} disabled title="Город уже стрелял в этот ход (или пауза 5 с)">
+                        <Icon name="target" size={12} /> Перезарядка
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })() : selectedTileObj?.city && selectedTileObj.city.owner !== view.mySeatId ? (() => {
+            const fc = selectedTileObj.city;
+            const oSeat = view.seats.find((s) => s.id === fc.owner);
+            const oNat = oSeat ? NATION_BY_ID[oSeat.nation as NationId] : undefined;
+            return (
+              <div className="hud-panel hud-context-card">
+                <div className="ctx-header">
+                  <span
+                    className="ctx-portrait"
+                    style={{
+                      background: oNat?.color ?? '#4a3d2b',
+                      borderColor: oNat?.secondaryColor ?? '#dfc282',
+                    }}
+                  >
+                    {oNat ? <NationCrest nation={oNat.id} color="#faf4e6" size={24} /> : <Icon name="city" size={20} />}
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="ctx-title" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span>{fc.name}</span>
+                      <span className="status-badge muted tabular">Нас. {fc.population}</span>
+                      {fc.originalCapitalOf && <span className="status-badge gold">Столица</span>}
+                      {fc.hasWalls && <span className="status-badge">Стены</span>}
+                    </div>
+                    <div className="ctx-sub" style={{ fontSize: 12, marginTop: 2 }}>
+                      {oNat?.name ?? 'Чужая держава'} · {oSeat?.displayName ?? ''}
+                      {oSeat?.relation === 'war' ? ' · Война' : ' · Мир'}
+                    </div>
+                    <div className="hp-bar" style={{ margin: '5px 0 3px' }}>
+                      <div style={{ width: `${Math.max(0, Math.round((fc.hp / Math.max(1, fc.maxHp)) * 100))}%`, background: fc.hp < fc.maxHp * 0.4 ? 'var(--danger)' : 'var(--ok)' }} />
+                    </div>
+                    <div className="ctx-stat-row tabular">
+                      <span>HP {fc.hp}/{fc.maxHp}</span>
+                      <span>Сила {fc.strength}</span>
+                      {selectedTileObj.state === 'explored' && <span className="ctx-sub">разведан х.{fc.seenTurn}</span>}
+                    </div>
+                  </div>
+                </div>
+                {oNat && (
+                  <div className="faction-dossier-bar">
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--gold-bright)' }}>{oNat.traitName}</div>
+                      <div className="ctx-sub" style={{ fontSize: 11 }}>{oNat.traitDescription}</div>
+                    </div>
+                    <button className="btn btn-xs gold" onClick={() => setModal('diplomacy')}>
+                      <Icon name="diplomacy" size={12} /> Дипломатия
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })() : selectedTileObj && selectedTileObj.terrain ? (() => {
+            const tDef = TERRAINS[selectedTileObj.terrain as TerrainId];
+            const impId = tDef?.improvement;
+            const impDef = impId ? IMPROVEMENTS[impId] : null;
+            const impCost = (view.self.policies.citizenship ?? 0) >= 2 ? DISCOUNTED_IMPROVEMENT_COST : IMPROVEMENT_COST;
+            const rCost = view.self.nation === 'rome' ? ROME_ROAD_COST : ROAD_COST;
+            const impBonusText = impDef
+              ? Object.entries(impDef.bonus)
+                  .map(([k, v]) => `+${v} ${k === 'food' ? 'Еды' : k === 'production' ? 'Пр.' : 'Зол.'}`)
+                  .join(', ')
+              : '';
+            const ownerSeat = selectedTileObj.ownerSeat && selectedTileObj.ownerSeat !== view.mySeatId
+              ? view.seats.find((s) => s.id === selectedTileObj.ownerSeat)
+              : null;
+            const ownerNat = ownerSeat ? NATION_BY_ID[ownerSeat.nation as NationId] : undefined;
+            return (
+              <div className="hud-panel hud-context-card">
+                <div>
+                  <div className="ctx-title" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span>{tDef?.name}</span>
+                    {selectedTileObj.resource && (
+                      <span className="ctx-sub" style={{ fontFamily: 'var(--font-sans)', fontSize: 13 }}>
+                        · {RESOURCES[selectedTileObj.resource as ResourceId]?.name}
+                      </span>
+                    )}
+                    {selectedTileObj.ruins && (
+                      <span className="status-badge gold">
+                        <Icon name="ruins" size={11} /> Руины
+                      </span>
+                    )}
+                  </div>
+                  <div className="ctx-sub tabular">
+                    Еда {tDef?.food} · Пр. {tDef?.production} · Зол. {tDef?.gold}
+                    {(tDef?.defenseBonus ?? 0) > 0
+                      ? ` · Защ. +${Math.round((tDef?.defenseBonus ?? 0) * 100)}%`
+                      : ''}
+                    {selectedTileObj.improvement ? ` · ${IMPROVEMENTS[selectedTileObj.improvement as keyof typeof IMPROVEMENTS]?.name}` : ''}
+                    {selectedTileObj.road ? ' · Дорога' : ''}
+                  </div>
+                </div>
+
+                {ownerSeat && ownerNat && (
+                  <div className="faction-dossier-bar">
+                    <span
+                      style={{
+                        width: 24,
+                        height: 24,
+                        borderRadius: '50%',
+                        background: ownerNat.color,
+                        border: `1.5px solid ${ownerNat.secondaryColor}`,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <NationCrest nation={ownerNat.id} color="#faf4e6" size={14} />
+                    </span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                        {ownerNat.name} <span className="ctx-sub" style={{ fontWeight: 400 }}>({ownerSeat.relation === 'war' ? 'Война' : 'Мир'})</span>
+                      </div>
+                      <div className="ctx-sub" style={{ fontSize: 11 }}>{ownerNat.traitName}</div>
+                    </div>
+                    <button className="btn btn-xs" onClick={() => setModal('diplomacy')}>
+                      <Icon name="diplomacy" size={12} />
+                    </button>
+                  </div>
+                )}
+
+                <div className="tile-action-grid">
+                  {selectedTileObj.ownerSeat === view.mySeatId && selectedTileObj.ownerCity && (
+                    <>
                       <button
-                        className={`btn btn-xs danger ${cityShotMode ? 'pulsing' : ''}`}
-                        title="Выберите цель в радиусе 2 на карте (или ПКМ по врагу)"
+                        className={`tile-big-btn ${selectedTileObj.lockedByCity ? 'active' : ''}`}
                         onClick={() => {
                           sfx.click();
-                          setCityShotMode((m) => !m);
+                          sendCommand({
+                            type: 'ASSIGN',
+                            city: selectedTileObj.ownerCity!,
+                            to: [selectedTileObj.q, selectedTileObj.r],
+                            locked: !selectedTileObj.lockedByCity,
+                          } as Omit<Command, 'id' | 'turn'>);
                         }}
                       >
-                        <Icon name={cityShotMode ? 'close' : 'target'} size={12} />
-                        {cityShotMode ? 'Отмена' : `Выстрел (${enemiesInRange.length})`}
+                        <Icon name={selectedTileObj.lockedByCity ? 'unlock' : 'lock'} size={16} />
+                        <div>
+                          <div className="tile-big-title">{selectedTileObj.lockedByCity ? 'Открепить жителя' : 'Закрепить жителя'}</div>
+                          <div className="tile-big-sub">{selectedTileObj.workedByCity ? 'Сейчас обрабатывается' : 'Назначить работу'}</div>
+                        </div>
                       </button>
-                    ) : (
-                      <button className="btn btn-xs" disabled title="Врагов в радиусе 2 нет">
-                        <Icon name="target" size={12} /> Нет цели
-                      </button>
-                    )
-                  ) : (
-                    <button className="btn btn-xs" disabled title="Город уже стрелял в этот ход (или пауза 5 с)">
-                      <Icon name="target" size={12} /> Перезарядка
+
+                      {!selectedTileObj.improvement && impDef && (
+                        <button
+                          className="tile-big-btn gold"
+                          disabled={view.self.gold < impCost}
+                          onClick={() => {
+                            sfx.coin();
+                            sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'improvement' } as Omit<Command, 'id' | 'turn'>);
+                          }}
+                        >
+                          <Icon name="production" size={16} style={{ color: 'var(--gold-bright)' }} />
+                          <div>
+                            <div className="tile-big-title">{impDef.name} ({impCost} зол.)</div>
+                            <div className="tile-big-sub">{impBonusText}</div>
+                          </div>
+                        </button>
+                      )}
+
+                      {!selectedTileObj.road && tDef?.passableLand && (
+                        <button
+                          className="tile-big-btn"
+                          disabled={view.self.gold < rCost}
+                          onClick={() => {
+                            sfx.coin();
+                            sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'road' } as Omit<Command, 'id' | 'turn'>);
+                          }}
+                        >
+                          <Icon name="road" size={16} />
+                          <div>
+                            <div className="tile-big-title">Дорога ({rCost} зол.)</div>
+                            <div className="tile-big-sub">−50% расхода хода</div>
+                          </div>
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {!selectedTileObj.ownerSeat && view.cities.some((c) => hexDist([c.q, c.r], [selectedTileObj.q, selectedTileObj.r]) <= 2) && (
+                    <button
+                      className="tile-big-btn gold"
+                      style={{ gridColumn: '1 / -1' }}
+                      disabled={view.self.gold < getBuyTileCost(view.self.nation)}
+                      onClick={() => {
+                        const nearCity = view.cities.find((c) => hexDist([c.q, c.r], [selectedTileObj.q, selectedTileObj.r]) <= 2)!;
+                        sfx.coin();
+                        sendCommand({ type: 'BUY_TILE', city: nearCity.id, to: [selectedTileObj.q, selectedTileObj.r] } as Omit<Command, 'id' | 'turn'>);
+                      }}
+                    >
+                      <Icon name="gold" size={16} style={{ color: 'var(--gold-bright)' }} />
+                      <div>
+                        <div className="tile-big-title">Купить клетку ({getBuyTileCost(view.self.nation)} зол.)</div>
+                        <div className="tile-big-sub">Расширить границы державы</div>
+                      </div>
                     </button>
                   )}
                 </div>
               </div>
             );
-          })() : selectedTileObj && selectedTileObj.terrain ? (
-            <div className="hud-panel hud-context-card">
-              <div>
-                <div className="ctx-title" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <span>{TERRAINS[selectedTileObj.terrain as TerrainId]?.name}</span>
-                  {selectedTileObj.resource && (
-                    <span className="ctx-sub" style={{ fontFamily: 'var(--font-sans)', fontSize: 13 }}>
-                      · {RESOURCES[selectedTileObj.resource as ResourceId]?.name}
-                    </span>
-                  )}
-                  {selectedTileObj.ruins && (
-                    <span className="status-badge gold">
-                      <Icon name="ruins" size={11} /> Руины
-                    </span>
-                  )}
-                </div>
-                <div className="ctx-sub tabular">
-                  Еда {TERRAINS[selectedTileObj.terrain as TerrainId]?.food} · Пр. {TERRAINS[selectedTileObj.terrain as TerrainId]?.production} · Зол. {TERRAINS[selectedTileObj.terrain as TerrainId]?.gold}
-                  {(TERRAINS[selectedTileObj.terrain as TerrainId]?.defenseBonus ?? 0) > 0
-                    ? ` · Защ. +${Math.round((TERRAINS[selectedTileObj.terrain as TerrainId]?.defenseBonus ?? 0) * 100)}%`
-                    : ''}
-                  {selectedTileObj.improvement ? ` · ${IMPROVEMENTS[selectedTileObj.improvement as keyof typeof IMPROVEMENTS]?.name}` : ''}
-                  {selectedTileObj.road ? ' · Дорога' : ''}
-                </div>
-              </div>
-              <div className="ctx-actions">
-                {selectedTileObj.ownerSeat === view.mySeatId && selectedTileObj.ownerCity && (
-                  <>
-                    <button
-                      className={`btn btn-xs ${selectedTileObj.lockedByCity ? 'gold' : ''}`}
-                      title="Закрепить жителя города на этой клетке"
-                      onClick={() => {
-                        sfx.click();
-                        sendCommand({
-                          type: 'ASSIGN',
-                          city: selectedTileObj.ownerCity!,
-                          to: [selectedTileObj.q, selectedTileObj.r],
-                          locked: !selectedTileObj.lockedByCity,
-                        } as Omit<Command, 'id' | 'turn'>);
-                      }}
-                    >
-                      <Icon name={selectedTileObj.lockedByCity ? 'unlock' : 'lock'} size={12} />
-                      {selectedTileObj.lockedByCity ? 'Открепить жителя' : 'Закрепить жителя'}
-                    </button>
-                    {!selectedTileObj.improvement && TERRAINS[selectedTileObj.terrain as TerrainId]?.improvement && (
-                      <button
-                        className="btn btn-xs gold"
-                        onClick={() => {
-                          sfx.coin();
-                          sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'improvement' } as Omit<Command, 'id' | 'turn'>);
-                        }}
-                      >
-                        <Icon name="production" size={12} /> Улучшить ({(view.self.policies.citizenship ?? 0) >= 2 ? DISCOUNTED_IMPROVEMENT_COST : IMPROVEMENT_COST} зол.)
-                      </button>
-                    )}
-                    {!selectedTileObj.road && TERRAINS[selectedTileObj.terrain as TerrainId]?.passableLand && (
-                      <button
-                        className="btn btn-xs"
-                        onClick={() => {
-                          sfx.coin();
-                          sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'road' } as Omit<Command, 'id' | 'turn'>);
-                        }}
-                      >
-                        <Icon name="road" size={12} /> Дорога ({view.self.nation === 'rome' ? ROME_ROAD_COST : ROAD_COST} зол.)
-                      </button>
-                    )}
-                  </>
-                )}
-                {!selectedTileObj.ownerSeat && view.cities.some((c) => hexDist([c.q, c.r], [selectedTileObj.q, selectedTileObj.r]) <= 2) && (
-                  <button
-                    className="btn btn-xs gold"
-                    onClick={() => {
-                      const nearCity = view.cities.find((c) => hexDist([c.q, c.r], [selectedTileObj.q, selectedTileObj.r]) <= 2)!;
-                      sfx.coin();
-                      sendCommand({ type: 'BUY_TILE', city: nearCity.id, to: [selectedTileObj.q, selectedTileObj.r] } as Omit<Command, 'id' | 'turn'>);
-                    }}
-                  >
-                    <Icon name="gold" size={12} /> Купить клетку ({getBuyTileCost(view.self.nation)} зол.)
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : view.self.freeUnitsCount > 0 ? (
+          })() : view.self.freeUnitsCount > 0 ? (
             <button className="hud-panel free-unit-pill" onClick={cycleFreeUnit}>
               <Icon name="next" size={14} style={{ color: 'var(--gold-bright)' }} />
               <span>Свободных отрядов: <strong className="tabular">{view.self.freeUnitsCount}</strong></span>

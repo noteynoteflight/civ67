@@ -5,7 +5,8 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import type { NationId } from '@veka/content';
-import { ClientWsMessageSchema } from '@veka/protocol';
+import { ClientWsMessageSchema, DEFAULT_GAME_MODIFIERS, GameModifiersSchema, type GameModifiers, type MapPreviewResponse } from '@veka/protocol';
+import { generateMap, summarizeGeneratedMap } from '@veka/rules';
 import { VekaDatabase } from './persistence/db.js';
 import { RoomManager } from './rooms/roomManager.js';
 
@@ -32,6 +33,55 @@ export async function buildServer(cfg: ServerConfig) {
     return reply.code(ok ? 200 : 503).send({ ok, rooms: rooms.getStats().rooms });
   });
 
+  const mergeMods = (base: GameModifiers, patch?: Partial<{ [K in keyof GameModifiers]: GameModifiers[K] | undefined }>): GameModifiers => {
+    const out: GameModifiers = { ...base };
+    if (!patch) return out;
+    (Object.keys(patch) as (keyof GameModifiers)[]).forEach((k) => {
+      const v = patch[k];
+      if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+    });
+    return out;
+  };
+
+  app.post('/api/preview-map', async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      seed?: string;
+      playerCount?: number;
+      modifiers?: Partial<GameModifiers>;
+    };
+    const seed = (body.seed ?? 'ATLAS').toString().trim().slice(0, 64) || 'ATLAS';
+    const playerCount = Math.max(2, Math.min(8, Math.floor(Number(body.playerCount) || 4)));
+    const parsedMods = GameModifiersSchema.partial().safeParse(body.modifiers ?? {});
+    const mods: GameModifiers = mergeMods(DEFAULT_GAME_MODIFIERS, parsedMods.success ? parsedMods.data : undefined);
+    const map = generateMap(playerCount, seed, undefined, undefined, {
+      mapType: mods.mapType,
+      mapSize: mods.mapSize,
+      waterLevel: mods.waterLevel,
+      resourceDensity: mods.resourceDensity,
+      naturalWonders: mods.naturalWonders,
+      ruinsEnabled: mods.ruinsEnabled,
+    });
+    const stats = summarizeGeneratedMap(map);
+    const resp: MapPreviewResponse = {
+      width: map.width,
+      height: map.height,
+      seed,
+      mapType: mods.mapType,
+      tiles: Object.values(map.tiles).map((t) => ({
+        q: t.q,
+        r: t.r,
+        t: t.terrain,
+        ...(t.rivers.length > 0 ? { rv: true } : {}),
+        ...(t.resource ? { rs: true } : {}),
+        ...(t.naturalWonder ? { nw: t.naturalWonder } : {}),
+        ...(t.ruins ? { ru: true } : {}),
+      })),
+      starts: map.starts,
+      stats,
+    };
+    return reply.send(resp);
+  });
+
   app.post('/api/rooms', async (req, reply) => {
     const body = (req.body ?? {}) as {
       displayName?: string;
@@ -43,8 +93,14 @@ export async function buildServer(cfg: ServerConfig) {
       secondHalfSec?: number;
       seed?: string;
       quickStart?: boolean;
+      modifiers?: Partial<GameModifiers>;
     };
-    const created = rooms.createRoom(body);
+    const parsedMods = GameModifiersSchema.partial().safeParse(body.modifiers ?? {});
+    const mergedMods = parsedMods.success ? mergeMods(DEFAULT_GAME_MODIFIERS, parsedMods.data) : undefined;
+    const created = rooms.createRoom({
+      ...body,
+      ...(mergedMods ? { modifiers: mergedMods } : {}),
+    });
     return reply.code(201).send(created);
   });
 

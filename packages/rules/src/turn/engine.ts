@@ -38,7 +38,7 @@ import {
   type UnitTypeId,
   type WonderId,
 } from '@veka/content';
-import type { Command, ErrorCode, FeedEntryView, Receipt } from '@veka/protocol';
+import { DEFAULT_GAME_MODIFIERS, type Command, type ErrorCode, type FeedEntryView, type GameModifiers, type Receipt } from '@veka/protocol';
 import {
   canFoundCityAt,
   clearRelationsOnWar,
@@ -268,12 +268,30 @@ export function createMatch(config: MatchConfig, seed: string): MatchState {
   const firstHalfSec = config.firstHalfSec ?? DEFAULT_TURN_DURATIONS[0]!;
   const secondHalfSec = config.secondHalfSec ?? DEFAULT_TURN_DURATIONS[20]!;
   const maxTurns = config.maxTurns ?? MAX_TURNS;
-  const generated = generateMap(config.seats.length, seed, config.mapWidth, config.mapHeight);
+  const modifiers: GameModifiers = { ...DEFAULT_GAME_MODIFIERS, ...(config.modifiers ?? {}) };
+  const generated = generateMap(config.seats.length, seed, config.mapWidth, config.mapHeight, {
+    mapType: modifiers.mapType,
+    mapSize: modifiers.mapSize,
+    waterLevel: modifiers.waterLevel,
+    resourceDensity: modifiers.resourceDensity,
+    naturalWonders: modifiers.naturalWonders,
+    ruinsEnabled: modifiers.ruinsEnabled,
+  });
 
   const seats: Record<string, SeatState> = {};
   const seatOrder: string[] = [];
   for (const sc of config.seats) {
     seatOrder.push(sc.id);
+    const botGoldDelta =
+      sc.controller === 'bot'
+        ? modifiers.botDifficulty === 'easy'
+          ? -Math.floor(modifiers.startingGold * 0.25)
+          : modifiers.botDifficulty === 'hard'
+            ? 60
+            : modifiers.botDifficulty === 'deity'
+              ? 120
+              : 0
+        : 0;
     seats[sc.id] = {
       id: sc.id,
       displayName: sc.displayName,
@@ -285,7 +303,7 @@ export function createMatch(config: MatchConfig, seed: string): MatchState {
       alive: true,
       observing: false,
       takenBotOnce: false,
-      gold: STARTING_GOLD,
+      gold: Math.max(0, modifiers.startingGold + botGoldDelta),
       scienceStored: 0,
       cultureStored: 0,
       goldenAgePoints: 0,
@@ -325,6 +343,7 @@ export function createMatch(config: MatchConfig, seed: string): MatchState {
     seed,
     subSeed: generated.subSeed,
     turn: 1,
+    modifiers,
     maxTurns,
     phase: 'active',
     deadlineMs: nowMs + firstHalfSec * 1000,
@@ -355,7 +374,7 @@ export function createMatch(config: MatchConfig, seed: string): MatchState {
     commandLog: {},
   };
 
-  // Place capitals, warrior, scout
+  // Place capitals, warrior, scout (plus optional extra scout modifier)
   for (let i = 0; i < seatOrder.length; i++) {
     const seatId = seatOrder[i]!;
     const seat = state.seats[seatId]!;
@@ -364,11 +383,14 @@ export function createMatch(config: MatchConfig, seed: string): MatchState {
     createCity(state, seatId, sq, sr, true, capName, 0);
     createUnit(state, seatId, 'warrior', sq, sr);
 
-    const scoutTile = hexNeighbors(sq, sr)
+    const openRing = hexNeighbors(sq, sr)
       .map(([nq, nr]) => state.tiles[tileKey(nq, nr)])
-      .find((t) => t && TERRAINS[t.terrain].passableLand && !findCombatUnitAt(state, t.q, t.r));
-    if (scoutTile) {
-      createUnit(state, seatId, 'scout', scoutTile.q, scoutTile.r);
+      .filter((t): t is MatchState['tiles'][string] => Boolean(t && TERRAINS[t.terrain].passableLand && !findCombatUnitAt(state, t.q, t.r)));
+    if (openRing[0]) {
+      createUnit(state, seatId, 'scout', openRing[0].q, openRing[0].r);
+    }
+    if (modifiers.extraScout && openRing[1]) {
+      createUnit(state, seatId, 'scout', openRing[1].q, openRing[1].r);
     }
   }
 
