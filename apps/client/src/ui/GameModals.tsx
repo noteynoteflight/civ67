@@ -400,7 +400,7 @@ export function GameModals({
                     <span className="ctx-sub" style={{ fontSize: 11.5, fontWeight: 600 }}>Приоритет жителей</span>
                     <select
                       className="select"
-                      style={{ width: '100%', fontSize: 13, padding: '6px 8px' }}
+                      style={{ width: '100%', fontSize: 13, padding: '7px 32px 7px 10px' }}
                       value={selectedCity.profile}
                       title={profileDesc[selectedCity.profile as CityProfileId]}
                       onChange={(e) =>

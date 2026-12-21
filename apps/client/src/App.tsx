@@ -1741,7 +1741,7 @@ export function App() {
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <select
                       className="select"
-                      style={{ flex: 1, fontSize: 12.5, padding: '4px 7px' }}
+                      style={{ flex: 1, fontSize: 12.5, padding: '5px 30px 5px 9px' }}
                       value={selectedCity.profile}
                       onChange={(e) =>
                         sendCommand({ type: 'PROFILE', city: selectedCity.id, profile: e.target.value as CityProfileId } as Omit<Command, 'id' | 'turn'>)
