@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import {
   BOT_DIFFICULTIES,
   MAP_SIZE_PRESETS,
@@ -10,10 +9,9 @@ import {
   WATER_LEVELS,
   type NationId,
 } from '@veka/content';
-import type { GameModifiers, MapPreviewResponse, RoomLobbyInfo } from '@veka/protocol';
+import type { GameModifiers, RoomLobbyInfo } from '@veka/protocol';
 import { sfx } from '../audio/sfx';
 import { Icon, NationCrest } from './Icons';
-import { MapPreviewCanvas } from './MapPreviewCanvas';
 
 interface EntryProps {
   playerName: string;
@@ -45,51 +43,9 @@ function makeSeedCode(): string {
   return out;
 }
 
-function useMapPreview(seed: string, playerCount: number, modifiers: GameModifiers) {
-  const [preview, setPreview] = useState<MapPreviewResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    const timer = window.setTimeout(async () => {
-      setLoading(true);
-      try {
-        const res = await fetch('/api/preview-map', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ seed, playerCount, modifiers }),
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as MapPreviewResponse;
-        if (alive) setPreview(data);
-      } catch {
-        // Ignore transient preview errors while offline
-      } finally {
-        if (alive) setLoading(false);
-      }
-    }, 180);
-    return () => {
-      alive = false;
-      window.clearTimeout(timer);
-    };
-  }, [
-    seed,
-    playerCount,
-    modifiers.mapType,
-    modifiers.mapSize,
-    modifiers.waterLevel,
-    modifiers.resourceDensity,
-    modifiers.naturalWonders,
-    modifiers.ruinsEnabled,
-  ]);
-
-  return { preview, loading };
-}
-
 export function EntryFolioScreen(p: EntryProps) {
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const activeNation = NATION_BY_ID[p.pickedNation];
-  const { preview, loading } = useMapPreview(p.seed, p.botCount + 1, p.modifiers);
+  const activeMapType = MAP_TYPES.find((m) => m.id === p.modifiers.mapType);
   const setMod = <K extends keyof GameModifiers>(k: K, v: GameModifiers[K]) => {
     p.setModifiers({ ...p.modifiers, [k]: v });
     sfx.click();
@@ -227,10 +183,10 @@ export function EntryFolioScreen(p: EntryProps) {
           </div>
         </section>
 
-        {/* RIGHT FOLIO: Live map preview, map generator, modifiers & primary CTAs */}
+        {/* RIGHT FOLIO: Map generator, modifiers & primary CTAs */}
         <section className="atlas-folio atlas-folio-map">
           <div className="atlas-section-head">
-            <span>Предпросмотр мира</span>
+            <span>Мир и правила</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <input
                 className="atlas-input atlas-seed-input"
@@ -242,7 +198,7 @@ export function EntryFolioScreen(p: EntryProps) {
               <button
                 type="button"
                 className="atlas-icon-btn"
-                title="Случайная карта"
+                title="Случайное зерно карты"
                 onClick={() => {
                   p.setSeed(makeSeedCode());
                   sfx.click();
@@ -252,18 +208,6 @@ export function EntryFolioScreen(p: EntryProps) {
               </button>
             </div>
           </div>
-
-          <MapPreviewCanvas preview={preview} loading={loading} height={172} />
-
-          {preview && (
-            <div className="atlas-map-stats tabular">
-              <span>Суша <strong>{preview.stats.landPct}%</strong></span>
-              <span>Горы <strong>{preview.stats.mountains}</strong></span>
-              <span>Ресурсы <strong>{preview.stats.resources}</strong></span>
-              <span>Чудеса <strong>{preview.stats.wonders}</strong></span>
-              <span>Мин. дист. <strong>{preview.stats.minStartDist}</strong></span>
-            </div>
-          )}
 
           <div className="atlas-field">
             <span>Тип карты</span>
@@ -280,6 +224,11 @@ export function EntryFolioScreen(p: EntryProps) {
                 </button>
               ))}
             </div>
+            {activeMapType && (
+              <div className="atlas-dossier-desc" style={{ marginTop: 4 }}>
+                {activeMapType.description}
+              </div>
+            )}
           </div>
 
           <div className="atlas-row-inline">
@@ -308,88 +257,76 @@ export function EntryFolioScreen(p: EntryProps) {
             </div>
           </div>
 
-          <button
-            type="button"
-            className="atlas-link-btn"
-            style={{ alignSelf: 'flex-start' }}
-            onClick={() => setShowAdvanced((s) => !s)}
-          >
-            <Icon name="settings" size={13} />
-            <span>{showAdvanced ? 'Скрыть модификаторы правил' : 'Настроить карту и модификаторы'}</span>
-          </button>
-
-          {showAdvanced && (
-            <div className="atlas-mods-panel">
-              <div className="atlas-mods-row">
-                <label className="atlas-field">
-                  <span>Размер карты</span>
-                  <select
-                    className="atlas-select"
-                    value={p.modifiers.mapSize}
-                    onChange={(e) => setMod('mapSize', e.target.value as GameModifiers['mapSize'])}
-                  >
-                    {MAP_SIZE_PRESETS.map((s) => (
-                      <option key={s.id} value={s.id} title={s.hint}>{s.name}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="atlas-field">
-                  <span>Уровень воды</span>
-                  <select
-                    className="atlas-select"
-                    value={p.modifiers.waterLevel}
-                    onChange={(e) => setMod('waterLevel', e.target.value as GameModifiers['waterLevel'])}
-                  >
-                    {WATER_LEVELS.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-                  </select>
-                </label>
-                <label className="atlas-field">
-                  <span>Ресурсы</span>
-                  <select
-                    className="atlas-select"
-                    value={p.modifiers.resourceDensity}
-                    onChange={(e) => setMod('resourceDensity', e.target.value as GameModifiers['resourceDensity'])}
-                  >
-                    {RESOURCE_DENSITIES.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                  </select>
-                </label>
-              </div>
-              <div className="atlas-mods-row">
-                <label className="atlas-field">
-                  <span>Стартовое золото</span>
-                  <select
-                    className="atlas-select"
-                    value={p.modifiers.startingGold}
-                    onChange={(e) => setMod('startingGold', Number(e.target.value))}
-                  >
-                    <option value={45}>45 (база)</option>
-                    <option value={100}>100 (бодро)</option>
-                    <option value={200}>200 (изобилие)</option>
-                  </select>
-                </label>
-                <label className="atlas-field">
-                  <span>Чудеса природы</span>
-                  <select
-                    className="atlas-select"
-                    value={p.modifiers.naturalWonders}
-                    onChange={(e) => setMod('naturalWonders', Number(e.target.value))}
-                  >
-                    <option value={0}>Нет</option>
-                    <option value={2}>2</option>
-                    <option value={3}>3</option>
-                    <option value={4}>4 (макс.)</option>
-                  </select>
-                </label>
-              </div>
-              <div className="atlas-checks">
-                <label><input type="checkbox" checked={p.modifiers.ruinsEnabled} onChange={(e) => setMod('ruinsEnabled', e.target.checked)} /> Руины</label>
-                <label><input type="checkbox" checked={p.modifiers.extraScout} onChange={(e) => setMod('extraScout', e.target.checked)} /> +1 разведчик</label>
-                <label><input type="checkbox" checked={p.modifiers.victoryConquest} onChange={(e) => setMod('victoryConquest', e.target.checked)} /> Завоевание</label>
-                <label><input type="checkbox" checked={p.modifiers.victoryScience} onChange={(e) => setMod('victoryScience', e.target.checked)} /> Наука</label>
-                <label><input type="checkbox" checked={p.modifiers.victoryCulture} onChange={(e) => setMod('victoryCulture', e.target.checked)} /> Культура</label>
-              </div>
+          <div className="atlas-mods-panel">
+            <div className="atlas-mods-row">
+              <label className="atlas-field">
+                <span>Размер карты</span>
+                <select
+                  className="atlas-select"
+                  value={p.modifiers.mapSize}
+                  onChange={(e) => setMod('mapSize', e.target.value as GameModifiers['mapSize'])}
+                >
+                  {MAP_SIZE_PRESETS.map((s) => (
+                    <option key={s.id} value={s.id} title={s.hint}>{s.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="atlas-field">
+                <span>Уровень воды</span>
+                <select
+                  className="atlas-select"
+                  value={p.modifiers.waterLevel}
+                  onChange={(e) => setMod('waterLevel', e.target.value as GameModifiers['waterLevel'])}
+                >
+                  {WATER_LEVELS.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </select>
+              </label>
+              <label className="atlas-field">
+                <span>Ресурсы</span>
+                <select
+                  className="atlas-select"
+                  value={p.modifiers.resourceDensity}
+                  onChange={(e) => setMod('resourceDensity', e.target.value as GameModifiers['resourceDensity'])}
+                >
+                  {RESOURCE_DENSITIES.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+              </label>
             </div>
-          )}
+            <div className="atlas-mods-row">
+              <label className="atlas-field">
+                <span>Стартовое золото</span>
+                <select
+                  className="atlas-select"
+                  value={p.modifiers.startingGold}
+                  onChange={(e) => setMod('startingGold', Number(e.target.value))}
+                >
+                  <option value={45}>45 (база)</option>
+                  <option value={100}>100 (бодро)</option>
+                  <option value={200}>200 (изобилие)</option>
+                </select>
+              </label>
+              <label className="atlas-field">
+                <span>Чудеса природы</span>
+                <select
+                  className="atlas-select"
+                  value={p.modifiers.naturalWonders}
+                  onChange={(e) => setMod('naturalWonders', Number(e.target.value))}
+                >
+                  <option value={0}>Нет</option>
+                  <option value={2}>2</option>
+                  <option value={3}>3</option>
+                  <option value={4}>4 (макс.)</option>
+                </select>
+              </label>
+            </div>
+            <div className="atlas-checks">
+              <label><input type="checkbox" checked={p.modifiers.ruinsEnabled} onChange={(e) => setMod('ruinsEnabled', e.target.checked)} /> Руины</label>
+              <label><input type="checkbox" checked={p.modifiers.extraScout} onChange={(e) => setMod('extraScout', e.target.checked)} /> +1 разведчик</label>
+              <label><input type="checkbox" checked={p.modifiers.victoryConquest} onChange={(e) => setMod('victoryConquest', e.target.checked)} /> Завоевание</label>
+              <label><input type="checkbox" checked={p.modifiers.victoryScience} onChange={(e) => setMod('victoryScience', e.target.checked)} /> Наука</label>
+              <label><input type="checkbox" checked={p.modifiers.victoryCulture} onChange={(e) => setMod('victoryCulture', e.target.checked)} /> Культура</label>
+            </div>
+          </div>
 
           <div className="atlas-cta-row">
             <button
@@ -458,7 +395,6 @@ export function CustomLobbyScreen(p: LobbyProps) {
     victoryCulture: p.lobby.modifiers?.victoryCulture ?? true,
     victoryConquest: p.lobby.modifiers?.victoryConquest ?? true,
   };
-  const { preview, loading } = useMapPreview(p.lobby.seed, Math.max(2, p.lobby.seats.length), mods);
   const mySeat = p.lobby.seats.find((s) => s.id === p.mySeatId);
 
   return (
@@ -554,17 +490,10 @@ export function CustomLobbyScreen(p: LobbyProps) {
             )}
           </div>
 
-          <MapPreviewCanvas preview={preview} loading={loading} height={210} />
-
-          {preview && (
-            <div className="atlas-map-stats tabular">
-              <span>Суша <strong>{preview.stats.landPct}%</strong></span>
-              <span>Горы <strong>{preview.stats.mountains}</strong></span>
-              <span>Ресурсы <strong>{preview.stats.resources}</strong></span>
-              <span>Чудеса <strong>{preview.stats.wonders}</strong></span>
-              <span>Мин. дист. <strong>{preview.stats.minStartDist}</strong></span>
-            </div>
-          )}
+          {(() => {
+            const mt = MAP_TYPES.find((m) => m.id === mods.mapType);
+            return mt ? <div className="atlas-dossier-desc">{mt.description}</div> : null;
+          })()}
 
           {isHost ? (
             <div className="atlas-mods-panel">
