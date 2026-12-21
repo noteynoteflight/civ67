@@ -288,8 +288,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: true,
     defenseBonus: 0,
     improvement: 'farm',
-    color: '#7E8F5B',
-    accent: '#8FA268',
+    color: '#6C944C',
+    accent: '#86B05F',
   },
   plains: {
     id: 'plains',
@@ -303,8 +303,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: true,
     defenseBonus: 0,
     improvement: 'farm',
-    color: '#A19963',
-    accent: '#B3AA6F',
+    color: '#B59E58',
+    accent: '#CAB56E',
   },
   forest: {
     id: 'forest',
@@ -318,8 +318,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: true,
     defenseBonus: 0.25,
     improvement: 'lumbermill',
-    color: '#47614F',
-    accent: '#567560',
+    color: '#34583E',
+    accent: '#487453',
   },
   hills: {
     id: 'hills',
@@ -333,8 +333,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: true,
     defenseBonus: 0.25,
     improvement: 'mine',
-    color: '#887B5E',
-    accent: '#9C8D6D',
+    color: '#917A54',
+    accent: '#AE9468',
   },
   desert: {
     id: 'desert',
@@ -348,8 +348,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: true,
     defenseBonus: 0,
     improvement: 'mine',
-    color: '#C2AD7E',
-    accent: '#D2BE90',
+    color: '#D2B87A',
+    accent: '#E3CB92',
   },
   coast: {
     id: 'coast',
@@ -363,8 +363,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: false,
     defenseBonus: 0,
     improvement: 'fishery',
-    color: '#4D7B8F',
-    accent: '#6292A6',
+    color: '#468BA3',
+    accent: '#63A8BF',
   },
   ocean: {
     id: 'ocean',
@@ -378,8 +378,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: false,
     defenseBonus: 0,
     improvement: null,
-    color: '#2F4D5D',
-    accent: '#3D6072',
+    color: '#204257',
+    accent: '#2D5871',
   },
   mountain: {
     id: 'mountain',
@@ -393,8 +393,8 @@ export const TERRAINS: Record<TerrainId, TerrainDef> = {
     settleable: false,
     defenseBonus: 0,
     improvement: null,
-    color: '#6A6E72',
-    accent: '#8C9196',
+    color: '#636B73',
+    accent: '#8B949C',
   },
 };
 

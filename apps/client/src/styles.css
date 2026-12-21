@@ -370,7 +370,7 @@ input[type='checkbox'] {
   border-right: none;
   border-radius: 3px 0 0 3px;
   padding: 5px 8px 5px 10px;
-  max-width: 400px;
+  max-width: 310px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
 }
 
@@ -384,14 +384,12 @@ input[type='checkbox'] {
   background: none;
   border: none;
   color: var(--text-main);
-  font-size: 12px;
-  line-height: 1.3;
+  font-size: 11.5px;
+  line-height: 1.25;
   text-align: right;
   cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 360px;
+  white-space: normal;
+  max-width: 270px;
 }
 
 .notif-label-btn:hover {
