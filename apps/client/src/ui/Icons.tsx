@@ -211,10 +211,10 @@ function renderIconPath(name: IconName) {
     case 'diplomacy':
       return (
         <>
-          <path d="m4.5 11.5 3.5-3.5h3l2 2 3-2 3.5 3.5" />
-          <path d="m7.5 14.5 3.2 3a1.5 1.5 0 0 0 2.1 0l4.2-4.2" />
-          <path d="m4.5 11.5 3 3" />
-          <path d="m19.5 11.5-2.5 1.8" />
+          <path d="M3.5 11.5 8 7h3.5l1.5 1.5L15.5 7H20.5" />
+          <path d="M3.5 11.5 8 16l2.5 2.5a1.5 1.5 0 0 0 2.1 0l4.9-4.9" />
+          <path d="m11 10.5 2.5 2.5" />
+          <path d="m14.5 12 3.5-3.5 2.5 3" />
         </>
       );
     case 'help':
