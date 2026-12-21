@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Application, Container, Graphics, Text, TextStyle } from 'pixi.js';
 import {
-  BUY_TILE_COST,
   NATION_BY_ID,
+  NATURAL_WONDER_BY_ID,
   RESOURCES,
   TERRAINS,
+  getBuyTileCost,
   type NationId,
+  type NaturalWonderId,
   type ResourceId,
   type TerrainId,
 } from '@veka/content';
@@ -21,6 +23,7 @@ import {
   hexToNumber,
   pixelToAxial,
   previewCityShotDamage,
+  previewCombatForecast,
   previewSettleInfo,
   previewUnitPath,
   tileKey,
@@ -1011,6 +1014,95 @@ function Canvas2DHexMap({
             ctx.fill();
           }
 
+          if (tile.naturalWonder && !tile.city) {
+            const nw = NATURAL_WONDER_BY_ID[tile.naturalWonder as NaturalWonderId];
+            if (nw) {
+              ctx.save();
+              ctx.strokeStyle = `rgba(223, 194, 130, ${0.55 + 0.3 * pulse})`;
+              ctx.lineWidth = 2;
+              drawHexPath(hexCorners(x, y, HEX_SIZE - 3.2));
+              ctx.stroke();
+
+              if (!lowDetail) {
+                if (nw.id === 'kilimanjaro') {
+                  ctx.fillStyle = '#5a3d2b';
+                  ctx.beginPath();
+                  ctx.moveTo(x - 16, y + 10);
+                  ctx.lineTo(x, y - 15);
+                  ctx.lineTo(x + 16, y + 10);
+                  ctx.closePath();
+                  ctx.fill();
+                  ctx.fillStyle = '#f5f0e2';
+                  ctx.beginPath();
+                  ctx.moveTo(x - 7, y - 4);
+                  ctx.lineTo(x, y - 15);
+                  ctx.lineTo(x + 7, y - 4);
+                  ctx.closePath();
+                  ctx.fill();
+                  ctx.fillStyle = `rgba(235, 138, 60, ${0.65 + 0.35 * pulse})`;
+                  ctx.beginPath();
+                  ctx.arc(x, y - 13, 2.2, 0, Math.PI * 2);
+                  ctx.fill();
+                } else if (nw.id === 'reef') {
+                  ctx.strokeStyle = '#52d6d6';
+                  ctx.lineWidth = 2.6;
+                  ctx.beginPath();
+                  ctx.arc(x, y, 10 + pulse * 1.4, 0, Math.PI * 2);
+                  ctx.stroke();
+                  ctx.fillStyle = 'rgba(76, 194, 196, 0.55)';
+                  ctx.beginPath();
+                  ctx.arc(x - 4, y - 2, 5, 0, Math.PI * 2);
+                  ctx.arc(x + 5, y + 2, 4, 0, Math.PI * 2);
+                  ctx.fill();
+                } else if (nw.id === 'fountain') {
+                  ctx.fillStyle = `rgba(127, 224, 168, ${0.35 + 0.25 * pulse})`;
+                  ctx.beginPath();
+                  ctx.arc(x, y + 1, 11, 0, Math.PI * 2);
+                  ctx.fill();
+                  ctx.strokeStyle = '#7fe0a8';
+                  ctx.lineWidth = 1.6;
+                  ctx.beginPath();
+                  ctx.arc(x, y + 1, 7 + pulse * 2, 0, Math.PI * 2);
+                  ctx.stroke();
+                  ctx.fillStyle = '#e8fff2';
+                  ctx.beginPath();
+                  ctx.arc(x, y + 1, 2.6, 0, Math.PI * 2);
+                  ctx.fill();
+                } else {
+                  ctx.fillStyle = '#b9884c';
+                  ctx.beginPath();
+                  ctx.moveTo(x - 13, y + 10);
+                  ctx.lineTo(x - 4, y - 12);
+                  ctx.lineTo(x + 3, y - 15);
+                  ctx.lineTo(x + 13, y + 10);
+                  ctx.closePath();
+                  ctx.fill();
+                  ctx.fillStyle = '#f2dba0';
+                  ctx.beginPath();
+                  ctx.moveTo(x - 4, y - 12);
+                  ctx.lineTo(x + 3, y - 15);
+                  ctx.lineTo(x + 4, y - 3);
+                  ctx.closePath();
+                  ctx.fill();
+                }
+                ctx.font = `600 8.5px ${MAP_FONT}`;
+                const nwW = ctx.measureText(nw.name).width + 8;
+                ctx.fillStyle = 'rgba(16, 24, 28, 0.88)';
+                ctx.strokeStyle = nw.color;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.roundRect(x - nwW / 2, y + 12, nwW, 13, 2);
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = '#f5e6bf';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(nw.name, x, y + 18.5);
+              }
+              ctx.restore();
+            }
+          }
+
           if (tile.ruins && !lowDetail && !tile.city) {
             ctx.save();
             ctx.fillStyle = '#d4b36a';
@@ -1053,7 +1145,7 @@ function Canvas2DHexMap({
             }
           }
 
-          if (ly.yields && !lowDetail && !tile.city && tile.terrain) {
+          if (ly.yields && !lowDetail && !tile.city && tile.terrain && !tile.naturalWonder) {
             const td = TERRAINS[tile.terrain as TerrainId];
             ctx.font = `700 9px ${MAP_FONT}`;
             ctx.textAlign = 'center';
@@ -1067,6 +1159,7 @@ function Canvas2DHexMap({
           }
 
           // City selected overlays: worked/locked citizens & buyable neutral tiles
+          const buyCost = getBuyTileCost(v.self.nation);
           if (selCity && !(tile.city?.id === selCity.id)) {
             const dCity = hexDist([selCity.q, selCity.r], [tile.q, tile.r]);
             if (tile.workedByCity === selCity.id) {
@@ -1100,14 +1193,14 @@ function Canvas2DHexMap({
               ctx.lineWidth = 1.3;
               ctx.stroke();
               ctx.setLineDash([]);
-              if (!lowDetail && v.self.gold >= BUY_TILE_COST) {
+              if (!lowDetail && v.self.gold >= buyCost) {
                 ctx.fillStyle = 'rgba(16, 24, 28, 0.88)';
                 ctx.fillRect(x - 13, y + 10, 26, 11);
                 ctx.fillStyle = '#dfc282';
                 ctx.font = `700 8.5px ${MAP_FONT}`;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(`${BUY_TILE_COST}$`, x, y + 15.5);
+                ctx.fillText(`${buyCost}$`, x, y + 15.5);
               }
               ctx.restore();
             }
@@ -1256,14 +1349,39 @@ function Canvas2DHexMap({
             const sp = axialToPixel(selUnit.q, selUnit.r);
             const dist = hexDist([selUnit.q, selUnit.r], hTile);
             const enemyAt = v.units.find((u) => u.q === hTile[0] && u.r === hTile[1] && u.owner !== v.mySeatId);
-            const isAttack = Boolean(enemyAt && dist <= Math.max(1, selUnit.range));
+            const enemyCityAt = tileMap.get(tileKey(hTile[0], hTile[1]))?.city;
+            const targetIsEnemyCity = Boolean(enemyCityAt && enemyCityAt.owner !== v.mySeatId);
+            const isAttack = Boolean((enemyAt || targetIsEnemyCity) && !selUnit.civilian && dist <= Math.max(1, selUnit.range));
             if (isAttack) {
-              ctx.fillStyle = '#ff6157';
+              ctx.fillStyle = '#c85a53';
               for (let i = 1; i < 6; i++) {
                 const t = i / 6;
                 ctx.beginPath();
-                ctx.arc(sp.x + (hp.x - sp.x) * t, sp.y + (hp.y - sp.y) * t, 3.6, 0, Math.PI * 2);
+                ctx.arc(sp.x + (hp.x - sp.x) * t, sp.y + (hp.y - sp.y) * t, 3.4, 0, Math.PI * 2);
                 ctx.fill();
+              }
+              const fc = enemyAt
+                ? previewCombatForecast(v, tileMap, selUnit, 'unit', enemyAt.id)
+                : targetIsEnemyCity
+                  ? previewCombatForecast(v, tileMap, selUnit, 'city', enemyCityAt!.id)
+                  : null;
+              if (fc && fc.canAttack) {
+                const tag = fc.ranged ? `−${fc.attackerDamage}` : `−${fc.attackerDamage} / −${fc.defenderDamage}`;
+                ctx.save();
+                ctx.font = `700 10px ${MAP_FONT}`;
+                const tw = Math.max(40, ctx.measureText(tag).width + 12);
+                ctx.fillStyle = 'rgba(16, 24, 28, 0.94)';
+                ctx.strokeStyle = '#c85a53';
+                ctx.lineWidth = 1.4;
+                ctx.beginPath();
+                ctx.roundRect(hp.x - tw / 2, hp.y - 34, tw, 16, 3);
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = '#f5cdc9';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(tag, hp.x, hp.y - 26);
+                ctx.restore();
               }
             } else {
               const path = previewUnitPath(v, tileMap, selUnit, hTile);

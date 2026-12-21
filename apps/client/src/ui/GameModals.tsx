@@ -7,6 +7,7 @@ import {
   GOLD_BUY_MULTIPLIER,
   GREAT_PEOPLE,
   NATION_BY_ID,
+  NATURAL_WONDERS,
   POLICY_BRANCHES,
   PROJECTS,
   RESOURCES,
@@ -103,10 +104,44 @@ export function GameModals({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2>
-            <Icon name={titleMeta[modal].icon} size={20} style={{ color: 'var(--gold-bright)' }} />
-            <span>{titleMeta[modal].label}</span>
-          </h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h2>
+              <Icon name={titleMeta[modal].icon} size={20} style={{ color: 'var(--gold-bright)' }} />
+              <span>{titleMeta[modal].label}</span>
+            </h2>
+            {modal === 'city' && selectedCity && view.cities.length > 1 && (() => {
+              const curIdx = view.cities.findIndex((c) => c.id === selectedCity.id);
+              const prevCity = view.cities[(curIdx - 1 + view.cities.length) % view.cities.length]!;
+              const nextCity = view.cities[(curIdx + 1) % view.cities.length]!;
+              return (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <button
+                    className="city-cycle-btn"
+                    title={`Предыдущий город: ${prevCity.name}`}
+                    onClick={() => {
+                      sfx.click();
+                      onSelectCity(prevCity.id);
+                      onJumpTo([prevCity.q, prevCity.r]);
+                    }}
+                  >
+                    <Icon name="chevronLeft" size={14} />
+                  </button>
+                  <span className="ctx-sub tabular" style={{ fontSize: 11.5 }}>{curIdx + 1}/{view.cities.length}</span>
+                  <button
+                    className="city-cycle-btn"
+                    title={`Следующий город: ${nextCity.name}`}
+                    onClick={() => {
+                      sfx.click();
+                      onSelectCity(nextCity.id);
+                      onJumpTo([nextCity.q, nextCity.r]);
+                    }}
+                  >
+                    <Icon name="chevronRight" size={14} />
+                  </button>
+                </div>
+              );
+            })()}
+          </div>
           <button className="btn btn-xs" onClick={onClose} aria-label="Закрыть">
             <Icon name="close" size={14} />
           </button>
@@ -973,6 +1008,31 @@ export function GameModals({
                 </div>
               </div>
 
+              <div className="ruled-section">
+                <div className="section-heading">
+                  <span>Открытые чудеса природы</span>
+                  <span className="ctx-sub tabular" style={{ fontFamily: 'var(--font-sans)', fontSize: 12 }}>
+                    {(view.self.discoveredWonders ?? []).length}/{NATURAL_WONDERS.length}
+                  </span>
+                </div>
+                <div className="grid-2">
+                  {NATURAL_WONDERS.map((nw) => {
+                    const found = (view.self.discoveredWonders ?? []).includes(nw.id);
+                    return (
+                      <div key={nw.id} className="ruled-row" style={{ flexDirection: 'row', justifyContent: 'space-between', fontSize: 12.5, opacity: found ? 1 : 0.55 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <Icon name="landmark" size={14} style={{ color: found ? nw.color : 'var(--text-faint)' }} />
+                          <span>{found ? nw.name : 'Не открыто'}</span>
+                        </span>
+                        <span className="ctx-sub tabular">
+                          {found ? `+${nw.happiness} сч.` : '—'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               <table className="data-table">
                 <thead><tr><th>Держава</th><th>Городов</th><th>Столиц</th><th>Техн.</th><th>Очки</th></tr></thead>
                 <tbody>
@@ -1104,21 +1164,22 @@ export function GameModals({
               <div className="ruled-section">
                 <div className="section-heading"><span>Механики партии</span></div>
                 <div className="ruled-list">
-                  <div className="ruled-row"><strong>Древние руины и туман войны:</strong> <span className="ctx-sub">Руины дают золото, культуру, науку, жителя или опыт. События руин и боёв скрыты туманом войны и не раскрывают координаты соперникам.</span></div>
+                  <div className="ruled-row"><strong>16 держав с уникальными чертами:</strong> <span className="ctx-sub">Рим, Египет, Эллада, Персия, Китай, Япония, Мали, Англия, Россия, Германия, Франция, Аравия, Вавилон, Корея, Ацтеки и Америка — у каждой свой бонус, уникальный отряд или здание.</span></div>
+                  <div className="ruled-row"><strong>Чудеса природы и руины:</strong> <span className="ctx-sub">Открытие чуда природы даёт единовременную награду золотом и постоянный бонус к счастью; клетка даёт особые доходы. Руины и бои скрыты туманом войны и не раскрывают координаты соперникам.</span></div>
                   <div className="ruled-row"><strong>Золотой век:</strong> <span className="ctx-sub">Избыточное счастье копится и даёт 10 ходов (+20% пр./кул., +1 зол. с золотых клеток; Персии — 14 ходов).</span></div>
                   <div className="ruled-row"><strong>Фланги и укрепление:</strong> <span className="ctx-sub">+10% атаки за каждого союзника рядом с врагом; укрепление даёт +20% (на 2-й ход +40%) защиты и ускоренное лечение.</span></div>
                   <div className="ruled-row"><strong>Опыт и повышения:</strong> <span className="ctx-sub">На 10/25/45/70 XP доступны «Штурм» (+15% атаки), «Окопы» (+15% защиты) или «Полевое лечение» (+50 HP).</span></div>
                   <div className="ruled-row"><strong>Обстрел с города и покупка:</strong> <span className="ctx-sub">Выберите город и нажмите кнопку «Выстрел» (или ПКМ по врагу в радиусе 2). Постройки и отряды можно купить мгновенно за 3× стоимости производства.</span></div>
-                  <div className="ruled-row"><strong>Летопись и уведомления:</strong> <span className="ctx-sub">Круглые медальоны справа ведут к событию или нужному окну. Колокольчик в правом верхнем углу открывает полный журнал по ходам.</span></div>
+                  <div className="ruled-row"><strong>Летопись и уведомления:</strong> <span className="ctx-sub">Круглые медальоны справа ведут к событию, городу без ручной очереди или нужному окну. Колокольчик в правом верхнем углу открывает полный журнал с фильтрами по категориям.</span></div>
                 </div>
               </div>
               <div className="ruled-section">
                 <div className="section-heading"><span>Горячие клавиши</span></div>
                 <div className="ruled-list">
-                  <div className="ruled-row"><span><span className="kbd">ЛКМ</span> выбрать / перетащить карту / выстрел города · <span className="kbd">Колесо</span> масштаб</span></div>
+                  <div className="ruled-row"><span><span className="kbd">WASD</span> / <span className="kbd">Стрелки</span> плавный сдвиг камеры · <span className="kbd">ЛКМ</span> выбрать / перетащить · <span className="kbd">Колесо</span> масштаб</span></div>
                   <div className="ruled-row"><span><span className="kbd">ПКМ</span> атаковать, выстрелить городом или пройти по маршруту</span></div>
-                  <div className="ruled-row"><span><span className="kbd">Tab</span> следующий свободный отряд · <span className="kbd">Space</span> центрировать выбор</span></div>
-                  <div className="ruled-row"><span><span className="kbd">F</span> укрепить · <span className="kbd">H</span> лечить · <span className="kbd">E</span> авторазведка · <span className="kbd">B</span> основать город · <span className="kbd">S</span> пропустить · <span className="kbd">U</span> улучшить</span></div>
+                  <div className="ruled-row"><span><span className="kbd">Tab</span> следующий свободный отряд · <span className="kbd">Space</span> центрировать выбор · <span className="kbd">G</span> к столице</span></div>
+                  <div className="ruled-row"><span><span className="kbd">Y</span> слой доходов клеток · <span className="kbd">F</span> укрепить · <span className="kbd">H</span> лечить · <span className="kbd">E</span> авторазведка · <span className="kbd">B</span> основать город · <span className="kbd">S</span> пропустить · <span className="kbd">U</span> улучшить</span></div>
                   <div className="ruled-row"><span><span className="kbd">Enter</span> готовность · <span className="kbd">Esc</span> отмена прицела / закрыть окно / снять выбор</span></div>
                 </div>
               </div>

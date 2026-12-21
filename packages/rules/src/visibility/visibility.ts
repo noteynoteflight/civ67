@@ -1,7 +1,15 @@
-import { UNIT_TYPES } from '@veka/content';
+import { NATION_BY_ID, NATURAL_WONDER_BY_ID, UNIT_TYPES } from '@veka/content';
+import type { Coord } from '@veka/protocol';
 import type { MatchState } from '../types.js';
 import { getTilesInRadius, tileKey } from '../map/hex.js';
 import { relationKey } from '../rng.js';
+
+export interface VisibilityEvent {
+  kind: 'diplomacy' | 'wonder';
+  text: string;
+  coord?: Coord;
+  audience: string[];
+}
 
 export function computeVisibleSet(state: MatchState, seatId: string): Set<string> {
   const seat = state.seats[seatId];
@@ -22,10 +30,11 @@ export function computeVisibleSet(state: MatchState, seatId: string): Set<string
   }
 
   const warfareBonus = seat.policies.warfare >= 1 ? 1 : 0;
+  const americaBonus = seat.nation === 'america' ? 1 : 0;
   for (const unit of Object.values(state.units)) {
     if (unit.owner !== seatId) continue;
     const base = UNIT_TYPES[unit.type];
-    const vision = base.vision + (base.isWarriorLine ? warfareBonus : 0);
+    const vision = base.vision + (base.isWarriorLine ? warfareBonus : 0) + (!base.naval ? americaBonus : 0);
     for (const t of getTilesInRadius(state, [unit.q, unit.r], vision)) {
       visible.add(tileKey(t.q, t.r));
     }
@@ -34,11 +43,15 @@ export function computeVisibleSet(state: MatchState, seatId: string): Set<string
   return visible;
 }
 
-export function refreshVisibilityAndContacts(state: MatchState): string[] {
-  const newContacts: string[] = [];
+export function refreshVisibilityAndContacts(state: MatchState): VisibilityEvent[] {
+  const events: VisibilityEvent[] = [];
+  if (!state.naturalWondersFirstFound) state.naturalWondersFirstFound = {};
+
   for (const seatId of state.seatOrder) {
     const seat = state.seats[seatId];
     if (!seat || !seat.alive) continue;
+    if (!seat.discoveredNaturalWonders) seat.discoveredNaturalWonders = [];
+
     const visible = computeVisibleSet(state, seatId);
     const exploredSet = new Set(seat.explored);
     for (const key of visible) {
@@ -46,10 +59,30 @@ export function refreshVisibilityAndContacts(state: MatchState): string[] {
       const tile = state.tiles[key];
       if (!tile) continue;
 
+      // Natural Wonder discovery reward (strictly private to discoverer)
+      if (tile.naturalWonder && !seat.discoveredNaturalWonders.includes(tile.naturalWonder)) {
+        seat.discoveredNaturalWonders.push(tile.naturalWonder);
+        const nw = NATURAL_WONDER_BY_ID[tile.naturalWonder];
+        if (nw) {
+          const isFirst = !state.naturalWondersFirstFound[tile.naturalWonder];
+          if (isFirst) state.naturalWondersFirstFound[tile.naturalWonder] = seatId;
+          const bonusGold = isFirst ? nw.firstGold : nw.laterGold;
+          seat.gold += bonusGold;
+          events.push({
+            kind: 'wonder',
+            text: isFirst
+              ? `Вы первыми открыли чудо природы «${nw.name}»! (+${bonusGold} зол., +${nw.happiness} сч.)`
+              : `Открыто чудо природы «${nw.name}» (+${bonusGold} зол., +${nw.happiness} сч.).`,
+            coord: [tile.q, tile.r],
+            audience: [seatId],
+          });
+        }
+      }
+
       if (tile.ownerCity) {
         const ownerCity = state.cities[tile.ownerCity];
         if (ownerCity && ownerCity.owner !== seatId) {
-          recordContact(state, seatId, ownerCity.owner, newContacts);
+          recordContact(state, seatId, ownerCity.owner, events);
         }
       }
     }
@@ -74,7 +107,7 @@ export function refreshVisibilityAndContacts(state: MatchState): string[] {
           seenTurn: state.turn,
         };
         if (city.owner !== seatId) {
-          recordContact(state, seatId, city.owner, newContacts);
+          recordContact(state, seatId, city.owner, events);
         }
       }
     }
@@ -82,14 +115,14 @@ export function refreshVisibilityAndContacts(state: MatchState): string[] {
     for (const unit of Object.values(state.units)) {
       if (unit.owner === seatId) continue;
       if (visible.has(tileKey(unit.q, unit.r))) {
-        recordContact(state, seatId, unit.owner, newContacts);
+        recordContact(state, seatId, unit.owner, events);
       }
     }
   }
-  return newContacts;
+  return events;
 }
 
-function recordContact(state: MatchState, a: string, b: string, log: string[]): void {
+function recordContact(state: MatchState, a: string, b: string, log: VisibilityEvent[]): void {
   if (a === b) return;
   const seatA = state.seats[a];
   const seatB = state.seats[b];
@@ -113,7 +146,13 @@ function recordContact(state: MatchState, a: string, b: string, log: string[]): 
         nonAggressionUntilTurn: 0,
       };
     }
-    log.push(`${seatA.displayName} и ${seatB.displayName} установили контакт.`);
+    const nameA = NATION_BY_ID[seatA.nation]?.name ?? seatA.displayName;
+    const nameB = NATION_BY_ID[seatB.nation]?.name ?? seatB.displayName;
+    log.push({
+      kind: 'diplomacy',
+      text: `${nameA} и ${nameB} установили дипломатический контакт.`,
+      audience: [a, b],
+    });
   }
 }
 

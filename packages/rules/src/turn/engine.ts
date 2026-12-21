@@ -2,9 +2,9 @@ import {
   ATTACK_COOLDOWN_MS,
   BORDER_CULTURE_STEP,
   BUILDING_BY_ID,
-  BUY_TILE_COST,
   DEFAULT_TURN_DURATIONS,
   DISCOUNTED_IMPROVEMENT_COST,
+  ERAS,
   GOLDEN_AGE_BASE_COST,
   GOLDEN_AGE_DURATION,
   GOLDEN_AGE_STEP_COST,
@@ -26,6 +26,7 @@ import {
   TERRAINS,
   UNIT_TYPES,
   WONDER_BY_ID,
+  getBuyTileCost,
   getUnitDisplayName,
   type BuildingId,
   type EraId,
@@ -76,7 +77,7 @@ import { hexDist, hexNeighbors, isCoastalCity, tileKey } from '../map/hex.js';
 import { createRng, floorCents, hashString, relationKey, roundHalfUp } from '../rng.js';
 import type { ApplyResult, CityState, FeedRecord, MatchConfig, MatchState, SeatState, UnitState } from '../types.js';
 import { computeScoreBreakdown, countFinishedBranches, resolveVictoriesAtTurnClose } from '../victory/victory.js';
-import { getRelation, refreshVisibilityAndContacts } from '../visibility/visibility.js';
+import { getRelation, refreshVisibilityAndContacts, type VisibilityEvent } from '../visibility/visibility.js';
 
 function pushFeed(
   state: MatchState,
@@ -97,6 +98,21 @@ function pushFeed(
   state.feed.push(entry);
   if (state.feed.length > 200) state.feed.shift();
   return entry;
+}
+
+function pushVisibilityEvents(state: MatchState, events: FeedRecord[], visEvents: VisibilityEvent[]): void {
+  for (const ve of visEvents) {
+    events.push(pushFeed(state, ve.kind, ve.text, ve.coord, ve.audience));
+  }
+}
+
+function onUnitKilled(state: MatchState, killer: SeatState | undefined, events: FeedRecord[], coord?: [number, number]): void {
+  if (!killer) return;
+  killer.kills += 1;
+  if (killer.nation === 'aztec') {
+    killer.cultureStored += 8;
+    events.push(pushFeed(state, 'system', 'Цветочные войны: +8 культуры за победу в бою.', coord, [killer.id]));
+  }
 }
 
 function getTurnDurationMs(state: MatchState, turn: number): number {
@@ -812,7 +828,11 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
         seat.techProgress[seat.currentTech] = 0;
         const doneName = TECH_BY_ID[seat.currentTech].name;
         events.push(pushFeed(state, 'system', `Технология изучена: «${doneName}».`, undefined, [sid]));
+        const prevEra = seat.era;
         advanceSeatEra(seat);
+        if (seat.era > prevEra) {
+          events.push(pushFeed(state, 'wonder', `Новая эпоха: ${ERAS[seat.era]?.name ?? seat.era}!`, undefined, [sid]));
+        }
         seat.currentTech = null;
         // Auto-select next available tech in current era if none picked (players can change freely)
         const nextTech = TECHS.find((t) => !seat.techs.includes(t.id) && t.era <= seat.era);
@@ -1102,7 +1122,7 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
       seat.ready = false;
       state.techsAtTurnStart[sid] = seat.techs.slice();
     }
-    refreshVisibilityAndContacts(state);
+    pushVisibilityEvents(state, events, refreshVisibilityAndContacts(state));
     updateSupplyPenalties(state);
 
     for (const sid of state.seatOrder) {
@@ -1358,8 +1378,7 @@ export function applyCommand(
         triggerRuins(state, currentSeat, unit, landTile, events);
       }
 
-      const contacts = refreshVisibilityAndContacts(state);
-      for (const cMsg of contacts) events.push(pushFeed(state, 'diplomacy', cMsg));
+      pushVisibilityEvents(state, events, refreshVisibilityAndContacts(state));
 
       const receipt = makeReceipt(state, currentSeat, command, true, undefined, undefined, { movesLeft: unit.moves });
       return { state, receipt, events, turnClosed };
@@ -1432,7 +1451,7 @@ export function applyCommand(
         if (target.hp > 0) awardUnitXp(target, 4);
         if (target.hp <= 0) {
           delete state.units[target.id];
-          currentSeat.kills += 1;
+          onUnitKilled(state, currentSeat, events, [targetQ, targetR]);
           events.push(
             pushFeed(
               state,
@@ -1480,11 +1499,11 @@ export function applyCommand(
 
       if (unit.hp <= 0) {
         delete state.units[unit.id];
-        if (victimSeat) victimSeat.kills += 1;
+        onUnitKilled(state, victimSeat, events, [unit.q, unit.r]);
       }
 
       checkGreatPeople(state, events);
-      refreshVisibilityAndContacts(state);
+      pushVisibilityEvents(state, events, refreshVisibilityAndContacts(state));
       const receipt = makeReceipt(state, currentSeat, command, true, undefined, undefined, {
         combat: {
           attackerHp: Math.max(0, forecast.attackerHpAfter),
@@ -1526,7 +1545,7 @@ export function applyCommand(
 
       if (target.hp <= 0) {
         delete state.units[target.id];
-        currentSeat.kills += 1;
+        onUnitKilled(state, currentSeat, events, [target.q, target.r]);
       }
       events.push(
         pushFeed(state, 'combat', `Город ${city.name} обстрелял вражеский отряд (-${dmg} HP).`, [target.q, target.r], [actorId, target.owner]),
@@ -1664,8 +1683,7 @@ export function applyCommand(
       }
 
       if (!stepped) return fail(state, currentSeat, command, 'NO_MOVES', 'Невозможно пройти');
-      const contacts = refreshVisibilityAndContacts(state);
-      for (const cMsg of contacts) events.push(pushFeed(state, 'diplomacy', cMsg));
+      pushVisibilityEvents(state, events, refreshVisibilityAndContacts(state));
       const receipt = makeReceipt(state, currentSeat, command, true, undefined, undefined, { movesLeft: unit.moves });
       return { state, receipt, events, turnClosed };
     }
@@ -1759,7 +1777,7 @@ export function applyCommand(
       createCity(state, actorId, unit.q, unit.r, false, name, startProd);
       delete state.units[unit.id];
       checkGreatPeople(state, events);
-      refreshVisibilityAndContacts(state);
+      pushVisibilityEvents(state, events, refreshVisibilityAndContacts(state));
       events.push(pushFeed(state, 'city', `Основан новый город: ${name}.`, [unit.q, unit.r], [actorId]));
       const receipt = makeReceipt(state, currentSeat, command, true);
       return { state, receipt, events, turnClosed };
@@ -1789,11 +1807,12 @@ export function applyCommand(
         const receipt = makeReceipt(state, currentSeat, command, true);
         return { state, receipt, events, turnClosed };
       }
-      if (currentSeat.gold < BUY_TILE_COST) return fail(state, currentSeat, command, 'NO_FUNDS', `Нужно ${BUY_TILE_COST} золота`);
-      currentSeat.gold = floorCents(currentSeat.gold - BUY_TILE_COST);
+      const tileCost = getBuyTileCost(currentSeat.nation);
+      if (currentSeat.gold < tileCost) return fail(state, currentSeat, command, 'NO_FUNDS', `Нужно ${tileCost} золота`);
+      currentSeat.gold = floorCents(currentSeat.gold - tileCost);
       claimTileForCity(state, city, tile.q, tile.r);
       assignWorkersForCity(state, city);
-      refreshVisibilityAndContacts(state);
+      pushVisibilityEvents(state, events, refreshVisibilityAndContacts(state));
       const receipt = makeReceipt(state, currentSeat, command, true);
       return { state, receipt, events, turnClosed };
     }

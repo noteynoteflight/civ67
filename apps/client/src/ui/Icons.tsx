@@ -56,7 +56,10 @@ export type IconName =
   | 'copy'
   | 'journal'
   | 'road'
-  | 'buy';
+  | 'buy'
+  | 'chevronLeft'
+  | 'chevronRight'
+  | 'landmark';
 
 interface IconProps {
   name: IconName;
@@ -441,6 +444,18 @@ function renderIconPath(name: IconName) {
           <path d="M12 7v10M9.3 9.7c0-1.1 1.2-1.9 2.7-1.9s2.7.8 2.7 1.9c0 2.1-5.4 1.6-5.4 3.9 0 1.1 1.2 1.9 2.7 1.9s2.7-.8 2.7-1.9" />
         </>
       );
+    case 'chevronLeft':
+      return <path d="m14.5 6.5-5.5 5.5 5.5 5.5" />;
+    case 'chevronRight':
+      return <path d="m9.5 6.5 5.5 5.5-5.5 5.5" />;
+    case 'landmark':
+      return (
+        <>
+          <path d="M3.5 19.5h17" />
+          <path d="m5 19.5 5-10 3 5 2.5-3.5L20 19.5" />
+          <path d="M10 9.5 11.2 12H8.8Z" fill="currentColor" stroke="none" />
+        </>
+      );
   }
 }
 
@@ -502,6 +517,57 @@ export function NationCrest({ nation, color, size = 20 }: { nation: NationId; co
         {nation === 'england' && (
           <>
             <path d="m6.5 15.5-.8-6.2 3.3 2.5L12 7l3 4.8 3.3-2.5-.8 6.2Z" fill="none" />
+          </>
+        )}
+        {nation === 'russia' && (
+          <>
+            <path d="M12 5.2v13.6M8.2 9h7.6" fill="none" />
+            <path d="m12 5.2 2.4 2.4L12 10l-2.4-2.4Z" fill="none" />
+            <path d="m8.2 15.5 3.8-2 3.8 2" fill="none" />
+          </>
+        )}
+        {nation === 'germany' && (
+          <>
+            <path d="M12 6v12M6 12h12" fill="none" strokeWidth="2.1" />
+            <path d="M10 6.5h4M10 17.5h4M6.5 10v4M17.5 10v4" fill="none" />
+          </>
+        )}
+        {nation === 'france' && (
+          <>
+            <path d="M12 17.5V6.5" fill="none" />
+            <path d="M12 12c-3.5-2-4.8-0.6-3.6 2.2 1 .8 2.4.6 3.6-.7" fill="none" />
+            <path d="M12 12c3.5-2 4.8-0.6 3.6 2.2-1 .8-2.4.6-3.6-.7" fill="none" />
+            <path d="M8.8 14.8h6.4" fill="none" />
+          </>
+        )}
+        {nation === 'arabia' && (
+          <>
+            <path d="M14.5 7.2a5.5 5.5 0 1 0 0 9.6 4.4 4.4 0 1 1 0-9.6Z" fill="none" />
+            <circle cx="15.8" cy="12" r="1.2" stroke="none" />
+          </>
+        )}
+        {nation === 'babylon' && (
+          <>
+            <path d="M7.5 17V9.5a4.5 4.5 0 0 1 9 0V17" fill="none" />
+            <path d="M6.2 17h11.6M9.8 17v-4.2a2.2 2.2 0 0 1 4.4 0V17" fill="none" />
+          </>
+        )}
+        {nation === 'korea' && (
+          <>
+            <circle cx="12" cy="12" r="4.6" fill="none" />
+            <path d="M7.4 12a2.3 2.3 0 0 1 4.6 0 2.3 2.3 0 0 0 4.6 0" fill="none" />
+          </>
+        )}
+        {nation === 'aztec' && (
+          <>
+            <path d="m12 5.6 6.4 6.4-6.4 6.4L5.6 12Z" fill="none" />
+            <path d="m12 8.4 3.6 3.6-3.6 3.6-3.6-3.6Z" fill="none" />
+            <circle cx="12" cy="12" r="1.1" stroke="none" />
+          </>
+        )}
+        {nation === 'america' && (
+          <>
+            <path d="m12 5.8 1.9 4 4.4.6-3.2 3.1.8 4.4-3.9-2.1-3.9 2.1.8-4.4-3.2-3.1 4.4-.6Z" fill="none" />
           </>
         )}
       </g>

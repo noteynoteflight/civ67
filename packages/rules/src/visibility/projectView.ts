@@ -168,6 +168,7 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       improvement: tile.improvement,
       road: tile.road,
       ...(isVis && tile.ruins ? { ruins: true } : {}),
+      ...(tile.naturalWonder ? { naturalWonder: tile.naturalWonder } : {}),
       ownerSeat,
       ownerCity: ownerCity && (isVis || ownerCity.owner === seatId || seat.rememberedCities[tileKey(ownerCity.q, ownerCity.r)]) ? ownerCity.id : null,
       workedByCity: ownerSeat === seatId ? tile.workedByCity : null,
@@ -414,6 +415,7 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       goldenAgeTurns: seat.goldenAgeTurns,
       goldenAgePoints: seat.goldenAgePoints,
       goldenAgeNeeded: seat.goldenAgeNeeded,
+      discoveredWonders: (seat.discoveredNaturalWonders ?? []).slice(),
     },
     seats,
     tiles,
@@ -423,7 +425,7 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
     victoryClaims: state.victoryClaims.slice(),
     wondersTaken: { ...state.wondersTaken },
     greatPeopleTaken: { ...state.greatPeopleTaken },
-    feed: filterFeedForSeat(state.feed, seatId, visibleSet, observing).slice(-40),
+    feed: filterFeedForSeat(state.feed, seatId, visibleSet, observing).slice(-60),
     chat: chat.slice(-50),
   };
 

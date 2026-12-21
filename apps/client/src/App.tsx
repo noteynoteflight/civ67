@@ -1,23 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BUY_TILE_COST,
   CITY_PROFILES,
   DISCOUNTED_IMPROVEMENT_COST,
+  ERAS,
+  ERA_QUOTES,
   IMPROVEMENTS,
   IMPROVEMENT_COST,
   MAX_TURNS,
   NATIONS,
   NATION_BY_ID,
+  NATURAL_WONDER_BY_ID,
   PROMOTIONS,
   RESOURCES,
   ROAD_COST,
   ROME_ROAD_COST,
+  TECHS,
   TECH_BY_ID,
+  TECH_QUOTES,
   TERRAINS,
   UNIT_TYPES,
+  WONDERS,
+  WONDER_QUOTES,
   formatGameYear,
+  getBuyTileCost,
   type CityProfileId,
+  type EraId,
   type NationId,
+  type NaturalWonderId,
   type PromotionId,
   type ResourceId,
   type TechId,
@@ -37,10 +46,28 @@ interface NotifItem {
   text: string;
   kind: string;
   coord?: Coord;
-  actionModal?: ModalId;
-  actionFn?: 'promote' | 'cityShot';
   turn?: number;
 }
+
+interface CelebrationItem {
+  id: string;
+  tone: 'tech' | 'era' | 'wonder' | 'natural';
+  kicker: string;
+  title: string;
+  detail: string;
+  quote?: string;
+}
+
+interface TurnRibbonData {
+  turn: number;
+  year: string;
+  era: string;
+  gold: number;
+  science: number;
+  culture: number;
+}
+
+type JournalFilter = 'all' | 'combat' | 'city' | 'science' | 'diplomacy';
 
 const STORAGE_TOKEN = 'veka_session_token';
 const STORAGE_ROOM = 'veka_room_id';
@@ -48,6 +75,8 @@ const STORAGE_INVITE = 'veka_invite_code';
 
 function notifCategory(kind: string, text: string): { cls: string; icon: IconName } {
   const low = text.toLowerCase();
+  if (low.includes('чудо природы')) return { cls: 'city', icon: 'landmark' };
+  if (low.includes('новая эпоха')) return { cls: 'wonder', icon: 'crown' };
   if (low.includes('руин')) return { cls: 'wonder', icon: 'ruins' };
   if (low.includes('золотой век')) return { cls: 'wonder', icon: 'goldenAge' };
   if (low.includes('технолог')) return { cls: 'diplomacy', icon: 'science' };
@@ -87,7 +116,11 @@ export function App() {
   const [cityShotMode, setCityShotMode] = useState(false);
   const [focusPulse, setFocusPulse] = useState<MapPulse | null>(null);
   const [notifications, setNotifications] = useState<NotifItem[]>([]);
+  const [celebration, setCelebration] = useState<CelebrationItem | null>(null);
+  const [turnRibbon, setTurnRibbon] = useState<TurnRibbonData | null>(null);
   const [journalOpen, setJournalOpen] = useState(false);
+  const [journalFilter, setJournalFilter] = useState<JournalFilter>('all');
+  const [dismissedIdleKeys, setDismissedIdleKeys] = useState<Set<string>>(() => new Set());
   const [unreadCount, setUnreadCount] = useState(0);
   const [disbandConfirmId, setDisbandConfirmId] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalId>(null);
@@ -107,11 +140,19 @@ export function App() {
   const lastMatchIdRef = useRef<string | null>(null);
   const seenFeedIdsRef = useRef<Set<string>>(new Set());
   const journalOpenRef = useRef(false);
+  const celebTimerRef = useRef<number | null>(null);
+  const ribbonTimerRef = useRef<number | null>(null);
   journalOpenRef.current = journalOpen;
 
   const showToast = useCallback((text: string) => {
     setToast(text);
     window.setTimeout(() => setToast((cur) => (cur === text ? null : cur)), 2600);
+  }, []);
+
+  const showCelebration = useCallback((item: CelebrationItem) => {
+    setCelebration(item);
+    if (celebTimerRef.current) window.clearTimeout(celebTimerRef.current);
+    celebTimerRef.current = window.setTimeout(() => setCelebration((cur) => (cur?.id === item.id ? null : cur)), 9500);
   }, []);
 
   useEffect(() => {
@@ -143,6 +184,8 @@ export function App() {
             lastMatchIdRef.current = msg.view.matchId;
             seenFeedIdsRef.current.clear();
             setNotifications([]);
+            setCelebration(null);
+            setTurnRibbon(null);
             setUnreadCount(0);
             lastTurnRef.current = 0;
           }
@@ -160,7 +203,6 @@ export function App() {
             }
           }
 
-          // Collect unseen events from BOTH msg.view.feed and msg.events (guaranteed instant capture)
           const mergedEvents: FeedEntryView[] = [...msg.view.feed];
           if (msg.kind === 'PATCH' && msg.events && msg.events.length > 0) {
             mergedEvents.push(...msg.events);
@@ -174,13 +216,63 @@ export function App() {
             seenFeedIdsRef.current.add(ev.id);
             newFeedTotal += 1;
 
+            const low = ev.text.toLowerCase();
             if (msg.kind === 'PATCH' && !isNewMatch) {
-              const low = ev.text.toLowerCase();
-              if (low.includes('руин')) sfx.ruins();
+              if (low.includes('чудо природы')) {
+                sfx.naturalWonder();
+                const m = ev.text.match(/«([^»]+)»/);
+                showCelebration({
+                  id: ev.id,
+                  tone: 'natural',
+                  kicker: 'Чудо природы',
+                  title: m?.[1] ?? 'Великая находка',
+                  detail: ev.text,
+                });
+              } else if (low.includes('новая эпоха:')) {
+                sfx.era();
+                const eraName = ERAS[msg.view.self.era as EraId]?.name ?? 'Новая эпоха';
+                showCelebration({
+                  id: ev.id,
+                  tone: 'era',
+                  kicker: 'Смена эпох',
+                  title: eraName,
+                  detail: 'Ваша держава вступила в новую главу истории.',
+                  quote: ERA_QUOTES[msg.view.self.era as EraId],
+                });
+              } else if (low.includes('технология изучена:')) {
+                sfx.tech();
+                const m = ev.text.match(/«([^»]+)»/);
+                const techDef = TECHS.find((t) => t.name === m?.[1]);
+                showCelebration({
+                  id: ev.id,
+                  tone: 'tech',
+                  kicker: 'Исследование завершено',
+                  title: techDef?.name ?? m?.[1] ?? 'Новая технология',
+                  detail: techDef ? `Открыто: ${techDef.unlocksLabel}` : ev.text,
+                  ...(techDef ? { quote: TECH_QUOTES[techDef.id] } : {}),
+                });
+              } else if (low.includes('построил') || low.includes('возведено') || (ev.kind === 'wonder' && !low.includes('руин'))) {
+                const matchedWonder = WONDERS.find((w) => ev.text.includes(w.name));
+                if (matchedWonder) {
+                  sfx.wonder();
+                  showCelebration({
+                    id: ev.id,
+                    tone: 'wonder',
+                    kicker: 'Чудо света',
+                    title: matchedWonder.name,
+                    detail: matchedWonder.effectLabel,
+                    quote: WONDER_QUOTES[matchedWonder.id],
+                  });
+                } else {
+                  sfx.build();
+                }
+              } else if (low.includes('руин')) sfx.ruins();
               else if (low.includes('золотой век')) sfx.goldenAge();
               else if (low.includes('обстрелял')) sfx.cityShot();
-              else if (low.includes('куплено') || low.includes('нанят') || low.includes('построил') || low.includes('построено')) sfx.build();
-              else if (low.includes('вырос') || low.includes('исследова') || low.includes('изучена') || low.includes('границы')) sfx.notify();
+              else if (low.includes('куплено') || low.includes('нанят') || low.includes('построено')) sfx.build();
+              else if (low.includes('границы')) sfx.border();
+              else if (low.includes('дипломатический контакт') || low.includes('заключили мир')) sfx.diplomacy();
+              else if (low.includes('вырос') || low.includes('исследова')) sfx.notify();
             }
 
             const showAsMedallion =
@@ -190,7 +282,7 @@ export function App() {
               ev.kind === 'victory' ||
               ev.kind === 'diplomacy' ||
               ev.kind === 'great_person' ||
-              (ev.kind === 'system' && (ev.text.includes('Технология изучена') || ev.text.includes('Золотой век') || ev.text.includes('Партия началась') || ev.text.includes('Открыта черта')));
+              (ev.kind === 'system' && (ev.text.includes('Технология изучена') || ev.text.includes('Золотой век') || ev.text.includes('Партия началась') || ev.text.includes('Открыта черта') || ev.text.includes('Цветочные войны')));
 
             if (showAsMedallion) {
               freshNotifs.push({
@@ -204,7 +296,6 @@ export function App() {
           }
 
           if (freshNotifs.length > 0) {
-            // Keep most recent 4 on initial SNAPSHOT, or prepend on PATCH up to 6
             const toPush = isNewMatch ? freshNotifs.slice(-3).reverse() : freshNotifs.reverse();
             setNotifications((prev) => {
               const existingIds = new Set(prev.map((p) => p.id));
@@ -219,6 +310,17 @@ export function App() {
 
           if (lastTurnRef.current > 0 && msg.view.turn > lastTurnRef.current) {
             sfx.turn();
+            const rData: TurnRibbonData = {
+              turn: msg.view.turn,
+              year: formatGameYear(msg.view.turn, msg.view.maxTurns),
+              era: ERAS[msg.view.self.era as EraId]?.name ?? '',
+              gold: msg.view.self.goldPerTurn,
+              science: msg.view.self.sciencePerTurn,
+              culture: msg.view.self.culturePerTurn,
+            };
+            setTurnRibbon(rData);
+            if (ribbonTimerRef.current) window.clearTimeout(ribbonTimerRef.current);
+            ribbonTimerRef.current = window.setTimeout(() => setTurnRibbon((cur) => (cur?.turn === rData.turn ? null : cur)), 3800);
           }
           if (msg.view.phase === 'ended' && lastTurnRef.current > 0 && msg.view.result) {
             sfx.victory();
@@ -485,6 +587,20 @@ export function App() {
         if (selectedUnit) jumpToCoord([selectedUnit.q, selectedUnit.r]);
         else if (selectedCity) jumpToCoord([selectedCity.q, selectedCity.r]);
         else if (view.cities[0]) jumpToCoord([view.cities[0].q, view.cities[0].r]);
+      } else if (lower === 'y' && !modal) {
+        e.preventDefault();
+        sfx.click();
+        setLayers((l) => ({ ...l, yields: !l.yields }));
+      } else if (lower === 'g' && !modal) {
+        const cap = view.cities.find((c) => c.isCapital) ?? view.cities[0];
+        if (cap) {
+          e.preventDefault();
+          sfx.click();
+          setSelectedCityId(cap.id);
+          setSelectedUnitId(null);
+          setSelectedTile([cap.q, cap.r]);
+          jumpToCoord([cap.q, cap.r], '#dfc282');
+        }
       } else if (!modal && selectedUnit && selectedUnit.owner === view.mySeatId && view.phase === 'active') {
         if ((lower === 'f' || lower === 'h') && !selectedUnit.civilian) {
           e.preventDefault();
@@ -529,6 +645,65 @@ export function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [view, modal, journalOpen, cityShotMode, selectedUnit, selectedCity, cycleFreeUnit, sendCommand, jumpToCoord, showToast]);
+
+  // Smooth WASD / Arrow keys camera panning (classic Civ comfort)
+  useEffect(() => {
+    if (!view || modal) return;
+    const held = new Set<string>();
+    let rafId: number | null = null;
+    let lastTs = 0;
+
+    const tick = (ts: number) => {
+      if (held.size === 0) {
+        rafId = null;
+        return;
+      }
+      const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+      lastTs = ts;
+      let dx = 0;
+      let dy = 0;
+      if (held.has('w') || held.has('arrowup')) dy -= 1;
+      if (held.has('s') || held.has('arrowdown')) dy += 1;
+      if (held.has('a') || held.has('arrowleft')) dx -= 1;
+      if (held.has('d') || held.has('arrowright')) dx += 1;
+      if (dx !== 0 || dy !== 0) {
+        const len = Math.hypot(dx, dy);
+        setCamera((c) => {
+          const speed = 520 / c.zoom;
+          return { ...c, x: c.x + (dx / len) * speed * dt, y: c.y + (dy / len) * speed * dt };
+        });
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const onDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = e.key.toLowerCase();
+      // Skip bare 's' when a unit is selected because 'S' is Skip Turn for units
+      if (k === 's' && selectedUnit) return;
+      if (k === 'w' || k === 'a' || k === 's' || k === 'd' || k.startsWith('arrow')) {
+        if (k.startsWith('arrow')) e.preventDefault();
+        held.add(k);
+        if (rafId === null) {
+          lastTs = 0;
+          rafId = requestAnimationFrame(tick);
+        }
+      }
+    };
+    const onUp = (e: KeyboardEvent) => held.delete(e.key.toLowerCase());
+    const onBlur = () => held.clear();
+
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [view, modal, selectedUnit]);
 
   const fireCityShot = useCallback(
     (cityId: string, targetUnitId: string, targetRevision: number) => {
@@ -674,13 +849,13 @@ export function App() {
   if (!token) {
     return (
       <div className="lobby-screen">
-        <div className="lobby-card">
+        <div className="lobby-card wide">
           <div className="lobby-title">
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <Icon name="compass" size={30} style={{ color: 'var(--brass)' }} strokeWidth={1.4} />
               <h1>ВЕКА</h1>
             </div>
-            <span className="ctx-sub">Одновременная 4X-стратегия · {maxTurns} ходов</span>
+            <span className="ctx-sub">Одновременная 4X-стратегия · {NATIONS.length} держав · {maxTurns} ходов</span>
           </div>
 
           <div className="grid-3">
@@ -713,22 +888,35 @@ export function App() {
           </div>
 
           <div>
-            <div className="ctx-sub" style={{ marginBottom: 7 }}>Выберите державу</div>
-            <div className="nation-grid">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <span className="ctx-sub">Выберите державу ({NATIONS.length})</span>
+              <button
+                type="button"
+                className="btn btn-xs"
+                onClick={() => {
+                  const pick = NATIONS[Math.floor(Math.random() * NATIONS.length)]!;
+                  setPickedNation(pick.id);
+                  sfx.click();
+                }}
+              >
+                <Icon name="spark" size={12} /> Случайная
+              </button>
+            </div>
+            <div className="nation-grid compact">
               {NATIONS.map((n) => (
                 <button
                   key={n.id}
-                  className={`nation-chip ${pickedNation === n.id ? 'selected' : ''}`}
+                  className={`nation-chip compact ${pickedNation === n.id ? 'selected' : ''}`}
                   onClick={() => {
                     setPickedNation(n.id);
                     sfx.click();
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                    <NationCrest nation={n.id} color={n.color} size={22} />
-                    <span className="serif" style={{ fontWeight: 700, fontSize: 17 }}>{n.name}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <NationCrest nation={n.id} color={n.color} size={20} />
+                    <span className="serif" style={{ fontWeight: 700, fontSize: 15 }}>{n.name}</span>
                   </div>
-                  <div className="ctx-sub" style={{ fontSize: 11 }}>{n.traitDescription}</div>
+                  <div className="ctx-sub" style={{ fontSize: 10.5, lineHeight: 1.25 }}>{n.traitDescription}</div>
                 </button>
               ))}
             </div>
@@ -782,7 +970,7 @@ export function App() {
     const firstHalfEnd = Math.ceil(lobbyMaxTurns / 2);
     return (
       <div className="lobby-screen">
-        <div className="lobby-card">
+        <div className="lobby-card wide">
           <div className="lobby-title">
             <h1 style={{ fontSize: 32, letterSpacing: '0.04em' }}>Комната {lobby.roomId}</h1>
             <span className="ctx-sub" style={{ color: connected ? 'var(--ok-bright)' : 'var(--amber)' }}>
@@ -836,7 +1024,7 @@ export function App() {
             </tbody>
           </table>
 
-          <div className="nation-grid">
+          <div className="nation-grid compact">
             {NATIONS.map((n) => {
               const takenByOther = lobby.seats.some((s) => s.id !== mySeatId && s.controller === 'human' && s.nation === n.id);
               const mine = lobby.seats.find((s) => s.id === mySeatId)?.nation === n.id;
@@ -844,7 +1032,7 @@ export function App() {
                 <button
                   key={n.id}
                   disabled={takenByOther}
-                  className={`nation-chip ${mine ? 'selected' : ''}`}
+                  className={`nation-chip compact ${mine ? 'selected' : ''}`}
                   onClick={() => wsRef.current?.send({ kind: 'LOBBY_SELECT_NATION', nation: n.id })}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -968,10 +1156,17 @@ export function App() {
         }) ?? []
       : [];
 
-  // Build grouped Event Journal by turn (newest first)
+  // Build grouped Event Journal by turn (newest first), filtered by category
   const journalGroups = (() => {
     const map = new Map<number, FeedEntryView[]>();
-    const list = view.feed.slice().reverse();
+    const list = view.feed.slice().reverse().filter((ev) => {
+      if (journalFilter === 'all') return true;
+      if (journalFilter === 'combat') return ev.kind === 'combat';
+      if (journalFilter === 'city') return ev.kind === 'city';
+      if (journalFilter === 'diplomacy') return ev.kind === 'diplomacy';
+      const low = ev.text.toLowerCase();
+      return ev.kind === 'wonder' || ev.kind === 'great_person' || low.includes('технолог') || low.includes('эпох') || low.includes('курс') || low.includes('черт') || low.includes('чудо');
+    });
     for (const ev of list) {
       const arr = map.get(ev.turn) ?? [];
       arr.push(ev);
@@ -981,7 +1176,7 @@ export function App() {
   })();
 
   // Dynamic actionable Civ V medallions (always crisp and clear)
-  const urgentMedallions: { id: string; cls: string; icon: IconName; label: string; onClick: () => void }[] = [];
+  const urgentMedallions: { id: string; cls: string; icon: IconName; label: string; onClick: () => void; dismissKey?: string }[] = [];
   if (view.phase === 'active' && view.self.alive) {
     if (!view.self.course) {
       urgentMedallions.push({
@@ -999,6 +1194,30 @@ export function App() {
         icon: 'science',
         label: 'Выберите технологию для изучения',
         onClick: () => setModal('tech'),
+      });
+    }
+    // Idle manual queue city alert (classic Civ hammer nudge!)
+    const idleCities = view.cities.filter((c) => {
+      const dk = `${view.turn}:${c.id}`;
+      return c.queue.length === 0 && !dismissedIdleKeys.has(dk);
+    });
+    if (idleCities.length > 0) {
+      const firstIdle = idleCities[0]!;
+      urgentMedallions.push({
+        id: `urgent-idle-${firstIdle.id}`,
+        cls: 'wonder',
+        icon: 'production',
+        label: firstIdle.autoBuilding
+          ? `${firstIdle.name}: авто «${firstIdle.autoBuilding.name}»`
+          : `${firstIdle.name}: выберите постройку`,
+        dismissKey: `${view.turn}:${firstIdle.id}`,
+        onClick: () => {
+          setSelectedCityId(firstIdle.id);
+          setSelectedUnitId(null);
+          setSelectedTile([firstIdle.q, firstIdle.r]);
+          jumpToCoord([firstIdle.q, firstIdle.r], '#dfc282');
+          setModal('city');
+        },
       });
     }
     if (shooterCity) {
@@ -1066,6 +1285,34 @@ export function App() {
 
       {view.self.goldenAgeTurns > 0 && <div className="golden-age-vignette" />}
       {!connected && <div className="disconnect-banner">Связь потеряна — переподключение...</div>}
+      {turnRibbon && connected && (
+        <div className="turn-ribbon tabular">
+          <strong>Ход {turnRibbon.turn}</strong>
+          <span className="ctx-sub">{turnRibbon.year} · {turnRibbon.era}</span>
+          <span style={{ color: 'var(--gold-bright)' }}>{turnRibbon.gold >= 0 ? `+${turnRibbon.gold}` : turnRibbon.gold} зол.</span>
+          <span style={{ color: 'var(--science-bright)' }}>+{turnRibbon.science} нау.</span>
+          <span style={{ color: 'var(--culture-bright)' }}>+{turnRibbon.culture} кул.</span>
+        </div>
+      )}
+      {celebration && (
+        <div className={`celebration-card ${celebration.tone}`} role="status">
+          <div className="celebration-kicker">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Icon
+                name={celebration.tone === 'natural' ? 'landmark' : celebration.tone === 'era' ? 'crown' : celebration.tone === 'wonder' ? 'wonder' : 'science'}
+                size={14}
+              />
+              {celebration.kicker}
+            </span>
+            <button className="notif-dismiss" onClick={() => setCelebration(null)} aria-label="Скрыть">
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+          <div className="celebration-title">{celebration.title}</div>
+          <div className="ctx-sub">{celebration.detail}</div>
+          {celebration.quote && <div className="celebration-quote">{celebration.quote}</div>}
+        </div>
+      )}
       {toast && <div className="hud-toast">{toast}</div>}
       {view.victoryClaims.length > 0 && view.phase !== 'ended' && (
         <div className="victory-banner">
@@ -1199,6 +1446,21 @@ export function App() {
                   >
                     {u.label}
                   </button>
+                  {u.dismissKey && (
+                    <button
+                      className="notif-dismiss"
+                      aria-label="Скрыть на этот ход"
+                      onClick={() => {
+                        setDismissedIdleKeys((prev) => {
+                          const next = new Set(prev);
+                          next.add(u.dismissKey!);
+                          return next;
+                        });
+                      }}
+                    >
+                      <Icon name="close" size={12} />
+                    </button>
+                  )}
                 </div>
                 <button
                   className={`notif-medallion ${u.cls}`}
@@ -1213,6 +1475,18 @@ export function App() {
                 </button>
               </div>
             ))}
+
+            {notifications.length >= 2 && (
+              <button
+                className="notif-clear-all"
+                onClick={() => {
+                  sfx.click();
+                  setNotifications([]);
+                }}
+              >
+                Скрыть все ({notifications.length})
+              </button>
+            )}
 
             {notifications.map((n) => {
               const cat = notifCategory(n.kind, n.text);
@@ -1275,6 +1549,25 @@ export function App() {
               <button className="btn btn-xs" onClick={() => setJournalOpen(false)} aria-label="Закрыть летопись">
                 <Icon name="close" size={13} />
               </button>
+            </div>
+            <div className="journal-filter-bar" role="tablist">
+              {([
+                ['all', 'Все'],
+                ['combat', 'Бой'],
+                ['city', 'Города'],
+                ['science', 'Наука/Чудеса'],
+                ['diplomacy', 'Дипл.'],
+              ] as const).map(([fid, label]) => (
+                <button
+                  key={fid}
+                  role="tab"
+                  aria-selected={journalFilter === fid}
+                  className={`journal-filter-btn ${journalFilter === fid ? 'active' : ''}`}
+                  onClick={() => setJournalFilter(fid)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
             <div className="journal-body">
               {journalGroups.length === 0 ? (
@@ -1540,8 +1833,33 @@ export function App() {
                     <Icon name={selectedCity.originalCapitalOf ? 'capital' : 'city'} size={22} style={{ color: 'var(--gold-bright)' }} />
                   </button>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="ctx-title">
-                      {selectedCity.name} <span className="tabular" style={{ fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-muted)' }}>({selectedCity.population})</span>
+                    <div className="ctx-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <span>
+                        {selectedCity.name} <span className="tabular" style={{ fontFamily: 'var(--font-sans)', fontSize: 13, color: 'var(--text-muted)' }}>({selectedCity.population})</span>
+                      </span>
+                      {view.cities.length > 1 && (() => {
+                        const ci = view.cities.findIndex((c) => c.id === selectedCity.id);
+                        const prev = view.cities[(ci - 1 + view.cities.length) % view.cities.length]!;
+                        const next = view.cities[(ci + 1) % view.cities.length]!;
+                        return (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <button
+                              className="city-cycle-btn"
+                              title={`Предыдущий город: ${prev.name}`}
+                              onClick={() => { sfx.click(); setSelectedCityId(prev.id); setSelectedTile([prev.q, prev.r]); jumpToCoord([prev.q, prev.r], '#dfc282'); }}
+                            >
+                              <Icon name="chevronLeft" size={13} />
+                            </button>
+                            <button
+                              className="city-cycle-btn"
+                              title={`Следующий город: ${next.name}`}
+                              onClick={() => { sfx.click(); setSelectedCityId(next.id); setSelectedTile([next.q, next.r]); jumpToCoord([next.q, next.r], '#dfc282'); }}
+                            >
+                              <Icon name="chevronRight" size={13} />
+                            </button>
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div className="ctx-stat-row tabular">
                       <span>Еда {selectedCity.netFood >= 0 ? '+' : ''}{selectedCity.netFood}</span>
@@ -1679,7 +1997,7 @@ export function App() {
                       sendCommand({ type: 'BUY_TILE', city: nearCity.id, to: [selectedTileObj.q, selectedTileObj.r] } as Omit<Command, 'id' | 'turn'>);
                     }}
                   >
-                    <Icon name="gold" size={12} /> Купить клетку ({BUY_TILE_COST} зол.)
+                    <Icon name="gold" size={12} /> Купить клетку ({getBuyTileCost(view.self.nation)} зол.)
                   </button>
                 )}
               </div>
@@ -1724,28 +2042,68 @@ export function App() {
 
         {/* BOTTOM-RIGHT: Hover Tooltip + Smart Action + Turn, Year, Timer, Ready & Minimap */}
         <div className="hud-br-stack">
-          {hoveredTileObj && hoveredTileObj.terrain && hoveredTileObj.state !== 'hidden' && (
-            <div className="hud-panel tile-tooltip">
-              <div style={{ fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                <span>{TERRAINS[hoveredTileObj.terrain as TerrainId]?.name}</span>
-                {hoveredTileObj.resource ? <span className="ctx-sub">· {RESOURCES[hoveredTileObj.resource as ResourceId]?.name}</span> : null}
-                {hoveredTileObj.ruins ? (
-                  <span style={{ color: 'var(--gold-bright)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                    · <Icon name="ruins" size={12} /> Руины
-                  </span>
-                ) : null}
+          {hoveredTileObj && hoveredTileObj.terrain && hoveredTileObj.state !== 'hidden' && (() => {
+            const nw = hoveredTileObj.naturalWonder ? NATURAL_WONDER_BY_ID[hoveredTileObj.naturalWonder as NaturalWonderId] : null;
+            const hUnit = view.units.find((u) => u.q === hoveredTileObj.q && u.r === hoveredTileObj.r);
+            const hUnitSeat = hUnit ? view.seats.find((s) => s.id === hUnit.owner) : null;
+            const hUnitNation = hUnitSeat ? NATION_BY_ID[hUnitSeat.nation as NationId] : null;
+            const hCity = hoveredTileObj.city;
+            const hCitySeat = hCity ? view.seats.find((s) => s.id === hCity.owner) : null;
+            const hCityNation = hCitySeat ? NATION_BY_ID[hCitySeat.nation as NationId] : null;
+            return (
+              <div className="hud-panel tile-tooltip">
+                <div style={{ fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                  <span>{TERRAINS[hoveredTileObj.terrain as TerrainId]?.name}</span>
+                  {hoveredTileObj.resource ? <span className="ctx-sub">· {RESOURCES[hoveredTileObj.resource as ResourceId]?.name}</span> : null}
+                  {hoveredTileObj.ruins ? (
+                    <span style={{ color: 'var(--gold-bright)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                      · <Icon name="ruins" size={12} /> Руины
+                    </span>
+                  ) : null}
+                </div>
+                {nw && (
+                  <div style={{ fontSize: 11.5, color: nw.color, display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                    <Icon name="landmark" size={12} />
+                    <strong>{nw.name}</strong>
+                    <span className="ctx-sub tabular" style={{ fontSize: 10.5 }}>
+                      ({[
+                        nw.food ? `+${nw.food} ед.` : '',
+                        nw.production ? `+${nw.production} пр.` : '',
+                        nw.gold ? `+${nw.gold} зол.` : '',
+                        nw.science ? `+${nw.science} нау.` : '',
+                        nw.culture ? `+${nw.culture} кул.` : '',
+                        nw.happiness ? `+${nw.happiness} сч.` : '',
+                      ].filter(Boolean).join(', ')})
+                    </span>
+                  </div>
+                )}
+                <div className="ctx-sub tabular" style={{ fontSize: 11 }}>
+                  Еда {TERRAINS[hoveredTileObj.terrain as TerrainId]?.food} · Пр. {TERRAINS[hoveredTileObj.terrain as TerrainId]?.production} · Зол. {TERRAINS[hoveredTileObj.terrain as TerrainId]?.gold}
+                  {(TERRAINS[hoveredTileObj.terrain as TerrainId]?.defenseBonus ?? 0) > 0
+                    ? ` · Защ. +${Math.round((TERRAINS[hoveredTileObj.terrain as TerrainId]?.defenseBonus ?? 0) * 100)}%`
+                    : ''}
+                  {hoveredTileObj.rivers?.length ? ' · Река' : ''}
+                  {hoveredTileObj.improvement ? ` · ${IMPROVEMENTS[hoveredTileObj.improvement as keyof typeof IMPROVEMENTS]?.name}` : ''}
+                  {hoveredTileObj.road ? ' · Дорога' : ''}
+                </div>
+                {hCity && (
+                  <div className="ctx-sub tabular" style={{ fontSize: 11, marginTop: 3, paddingTop: 3, borderTop: '1px solid var(--brass-line)' }}>
+                    <span style={{ color: hCityNation?.color ?? 'var(--text-main)', fontWeight: 600 }}>{hCity.name}</span>
+                    {' '}({hCityNation?.name}) · HP {hCity.hp}/{hCity.maxHp} · Сила {hCity.strength}
+                    {hCity.owner !== view.mySeatId && hCitySeat ? ` · ${hCitySeat.relation === 'war' ? 'Война' : 'Мир'}` : ''}
+                  </div>
+                )}
+                {hUnit && (
+                  <div className="ctx-sub tabular" style={{ fontSize: 11, marginTop: 2, paddingTop: hCity ? 0 : 3, borderTop: hCity ? 'none' : '1px solid var(--brass-line)' }}>
+                    <span style={{ color: hUnitNation?.color ?? 'var(--text-main)', fontWeight: 600 }}>{hUnit.displayName}</span>
+                    {' '}({hUnitNation?.name}) · HP {hUnit.hp} · {hUnit.ranged > 0 ? `${hUnit.melee}/${hUnit.ranged}` : hUnit.melee}
+                    {hUnit.fortified ? ` · +${hUnit.fortifiedTurns >= 2 ? 40 : 20}%` : ''}
+                    {hUnit.owner !== view.mySeatId && hUnitSeat ? ` · ${hUnitSeat.relation === 'war' ? 'Война' : 'Мир'}` : ''}
+                  </div>
+                )}
               </div>
-              <div className="ctx-sub tabular" style={{ fontSize: 11 }}>
-                Еда {TERRAINS[hoveredTileObj.terrain as TerrainId]?.food} · Пр. {TERRAINS[hoveredTileObj.terrain as TerrainId]?.production} · Зол. {TERRAINS[hoveredTileObj.terrain as TerrainId]?.gold}
-                {(TERRAINS[hoveredTileObj.terrain as TerrainId]?.defenseBonus ?? 0) > 0
-                  ? ` · Защ. +${Math.round((TERRAINS[hoveredTileObj.terrain as TerrainId]?.defenseBonus ?? 0) * 100)}%`
-                  : ''}
-                {hoveredTileObj.rivers?.length ? ' · Река' : ''}
-                {hoveredTileObj.improvement ? ` · ${IMPROVEMENTS[hoveredTileObj.improvement as keyof typeof IMPROVEMENTS]?.name}` : ''}
-                {hoveredTileObj.road ? ' · Дорога' : ''}
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {view.phase === 'active' && view.self.alive && !view.self.ready && (
             !view.self.course ? (

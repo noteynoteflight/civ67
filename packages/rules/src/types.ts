@@ -6,6 +6,7 @@ import type {
   GreatPersonId,
   ImprovementId,
   NationId,
+  NaturalWonderId,
   PolicyBranchId,
   ProjectId,
   ResourceId,
@@ -34,6 +35,7 @@ export interface TileState {
   improvement: ImprovementId | null;
   road: boolean;
   ruins?: boolean;
+  naturalWonder?: NaturalWonderId | null;
   ownerCity: string | null;
   workedByCity: string | null;
   lockedByCity: string | null;
@@ -155,6 +157,7 @@ export interface SeatState {
   greatPeople: GreatPersonId[];
   kills: number;
   explored: string[]; // "q,r" keys
+  discoveredNaturalWonders?: string[];
   rememberedCities: Record<string, RememberedCity>;
   localSeq: number;
   history: SeatHistoryPoint[];
@@ -219,6 +222,7 @@ export interface MatchState {
   victoryClaims: VictoryClaimView[];
   wondersTaken: Record<string, { owner: string; cityName: string }>;
   greatPeopleTaken: Record<string, { owner: string; nation: string }>;
+  naturalWondersFirstFound?: Record<string, string>;
   techsAtTurnStart: Record<string, TechId[]>;
   feed: FeedRecord[];
   chat: ChatMessageView[];

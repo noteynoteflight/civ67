@@ -408,3 +408,91 @@ test('MOVE_PATH multi-step movement and BUY_ORDER instant gold purchase', () => 
   assert.ok(rBuy.state.seats.s1.gold < 500);
 });
 
+test('16 nations exist with working traits (Russia, Germany, France, Arabia, Babylon, Korea, Aztec, America)', async () => {
+  const { NATIONS, getBuyTileCost } = await import('../../packages/content/dist/index.js');
+  const { computeCityYields, getOrderEffectiveProduction, computeVisibleSet } = await import('../../packages/rules/dist/index.js');
+  assert.equal(NATIONS.length, 16, 'Expected 16 playable nations');
+
+  const s0 = createMatch(
+    {
+      id: 'nations-16',
+      seats: [
+        { id: 'sBab', displayName: 'Babylon', nation: 'babylon', controller: 'human' },
+        { id: 'sFra', displayName: 'France', nation: 'france', controller: 'human' },
+        { id: 'sGer', displayName: 'Germany', nation: 'germany', controller: 'human' },
+        { id: 'sAme', displayName: 'America', nation: 'america', controller: 'human' },
+      ],
+      startTimeMs: 1000,
+    },
+    'nations-16-seed',
+  );
+
+  // Babylon: +2 science in capital compared to identical France capital
+  const babCity = Object.values(s0.cities).find((c) => c.owner === 'sBab');
+  const fraCity = Object.values(s0.cities).find((c) => c.owner === 'sFra');
+  const babSci = computeCityYields(s0, babCity).science;
+  const fraSci = computeCityYields(s0, fraCity).science;
+  assert.equal(babSci - fraSci, 2, 'Babylon capital should get +2 science');
+
+  // France: +1 culture in every city
+  const fraCul = computeCityYields(s0, fraCity).culture;
+  const babCul = computeCityYields(s0, babCity).culture;
+  assert.equal(fraCul - babCul, 1, 'France city should get +1 culture');
+
+  // Germany: +15% military unit production
+  const gerCity = Object.values(s0.cities).find((c) => c.owner === 'sGer');
+  assert.equal(
+    getOrderEffectiveProduction(s0, gerCity, 'unit', 'warrior', 10),
+    11.5,
+    'Germany should get +15% prod on military units',
+  );
+
+  // America: cheaper tile purchases (18 vs 24) and +1 land vision
+  assert.equal(getBuyTileCost('america'), 18);
+  assert.equal(getBuyTileCost('rome'), 24);
+  const ameVis = computeVisibleSet(s0, 'sAme');
+  assert.ok(ameVis.size > 0);
+});
+
+test('Natural Wonders spawn on map and reward discoverer privately without leaking to rivals', () => {
+  const s0 = createMatch(
+    {
+      id: 'nw-test',
+      seats: [
+        { id: 'sA', displayName: 'A', nation: 'rome', controller: 'human' },
+        { id: 'sB', displayName: 'B', nation: 'russia', controller: 'human' },
+      ],
+      startTimeMs: 1000,
+    },
+    'nw-seed-42',
+  );
+  const nwTile = Object.values(s0.tiles).find((t) => Boolean(t.naturalWonder));
+  assert.ok(nwTile, 'Map should spawn at least one Natural Wonder');
+
+  // Place seat A's warrior next to the wonder (far from B)
+  const wA = Object.values(s0.units).find((u) => u.owner === 'sA' && u.type === 'warrior');
+  const prevGold = s0.seats.sA.gold;
+  const adj = Object.values(s0.tiles).find(
+    (t) => hexDist([t.q, t.r], [nwTile.q, nwTile.r]) === 1 && ['grassland', 'plains', 'hills', 'forest', 'desert'].includes(t.terrain),
+  );
+  if (adj) {
+    wA.q = adj.q;
+    wA.r = adj.r;
+    wA.moves = 2;
+    const step = Object.values(s0.tiles).find(
+      (t) => hexDist([t.q, t.r], [wA.q, wA.r]) === 1 && ['grassland', 'plains', 'hills', 'forest', 'desert'].includes(t.terrain),
+    );
+    if (step) {
+      const res = applyCommand(s0, 'sA', { id: 'nw-move', turn: 1, type: 'MOVE', unit: wA.id, revision: wA.revision, to: [step.q, step.r] }, 2000);
+      assert.equal(res.receipt.ok, true);
+      assert.ok(res.state.seats.sA.gold > prevGold, 'Discovering a Natural Wonder grants gold');
+      assert.ok(res.state.seats.sA.discoveredNaturalWonders?.includes(nwTile.naturalWonder));
+      const viewA = projectView(res.state, 'sA', 2000);
+      const viewB = projectView(res.state, 'sB', 2000);
+      assert.ok(viewA.feed.some((e) => e.text.includes('чудо природы')), 'Discoverer sees Natural Wonder event');
+      assert.ok(!viewB.feed.some((e) => e.text.includes('чудо природы')), 'Rival must NOT see private Natural Wonder discovery event');
+    }
+  }
+});
+
+

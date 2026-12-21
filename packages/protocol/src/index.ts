@@ -296,6 +296,7 @@ export interface TileView {
   improvement?: string | null;
   road?: boolean;
   ruins?: boolean;
+  naturalWonder?: string | null;
   ownerSeat?: string | null;
   ownerCity?: string | null;
   workedByCity?: string | null;
@@ -546,6 +547,7 @@ export interface PlayerView {
     goldenAgeTurns: number;
     goldenAgePoints: number;
     goldenAgeNeeded: number;
+    discoveredWonders?: string[];
   };
   seats: SeatSummaryView[];
   tiles: TileView[];

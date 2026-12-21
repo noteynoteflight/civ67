@@ -1,10 +1,10 @@
 import {
   BUILDING_BY_ID,
   BUILDINGS,
-  BUY_TILE_COST,
   CITY_PROFILES,
   IMPROVEMENTS,
   LATER_POLICY_COST,
+  NATURAL_WONDER_BY_ID,
   POLICY_COSTS,
   PROJECT_BY_ID,
   RESOURCES,
@@ -14,6 +14,7 @@ import {
   WONDER_BY_ID,
   getBuildingDisplayName,
   getBuildingStats,
+  getBuyTileCost,
   getUnitDisplayName,
   type BuildingId,
   type CityProfileId,
@@ -57,12 +58,23 @@ export function getTileYield(state: MatchState, tile: TileState, seat: SeatState
     production += imp.bonus.production ?? 0;
     gold += imp.bonus.gold ?? 0;
   }
+  if (tile.naturalWonder) {
+    const nw = NATURAL_WONDER_BY_ID[tile.naturalWonder];
+    if (nw) {
+      food += nw.food;
+      production += nw.production;
+      gold += nw.gold;
+    }
+  }
   if (seat) {
     if (seat.nation === 'japan' && tile.terrain === 'coast') {
       production += 1;
     }
     if (seat.nation === 'mali' && tile.improvement === 'mine') {
       gold += 1;
+    }
+    if (seat.nation === 'russia' && (tile.resource === 'iron' || tile.resource === 'horses' || tile.resource === 'oil')) {
+      production += 1;
     }
     if (seat.goldenAgeTurns > 0 && gold > 0) {
       gold += 1;
@@ -195,6 +207,11 @@ export function computeHappiness(state: MatchState, seatId: string): {
   let traits = 0;
   if (seat.nation === 'persia') traits += 2;
   if (seat.policies.citizenship >= 1) traits += 2;
+  if (seat.discoveredNaturalWonders) {
+    for (const wid of seat.discoveredNaturalWonders) {
+      traits += NATURAL_WONDER_BY_ID[wid as keyof typeof NATURAL_WONDER_BY_ID]?.happiness ?? 0;
+    }
+  }
 
   const populationPenalty = Math.ceil(totalPop / 2);
   const total = 8 + luxBonus + buildings + traits - populationPenalty - occupationPenalty;
@@ -311,6 +328,13 @@ export function computeCityYields(state: MatchState, city: CityState): {
     food += y.food;
     production += y.production;
     gold += y.gold;
+    if (t.naturalWonder) {
+      const nw = NATURAL_WONDER_BY_ID[t.naturalWonder];
+      if (nw) {
+        science += nw.science;
+        culture += nw.culture;
+      }
+    }
     workedCount++;
   }
   // Unemployed citizens produce 1 production each
@@ -328,10 +352,13 @@ export function computeCityYields(state: MatchState, city: CityState): {
     culture += b.culture ?? 0;
     if (b.sciencePerPop) science += b.sciencePerPop * city.population;
     if (bId === 'library' && seat.policies.enlightenment >= 2) science += 1;
+    if (seat.nation === 'korea' && (bId === 'library' || bId === 'university')) science += 1;
     if (bId === 'monument' && seat.policies.art >= 1) culture += 1;
     if (bId === 'museum' && seat.policies.art >= 3) culture += 2;
     if (bId === 'market' && seat.policies.exchange >= 1) gold += 1;
   }
+
+  if (seat.nation === 'france') culture += 1;
 
   const oldest = getOldestCityIds(state, seat.id, 4);
   if (city.wonders.includes('opera')) culture += 8;
@@ -339,16 +366,17 @@ export function computeCityYields(state: MatchState, city: CityState): {
   if (city.isCapital) {
     if (seat.wondersBuilt.includes('lighthouse')) gold += 3;
     if (seat.policies.enlightenment >= 1) science += 2;
+    if (seat.nation === 'babylon') science += 2;
     const routes = getActiveTradeRoutesForSeat(state, seat.id);
     if (seat.nation === 'greece') culture += Math.min(3, routes);
     if (seat.nation === 'china') science = floorCents(science * 1.1);
   }
 
-  // Active trade routes gold (+3 per route)
+  // Active trade routes gold (+3 per route, Arabia +2 bonus)
   for (const deal of Object.values(state.deals)) {
     if (deal.kind === 'trade_route' && deal.state === 'active') {
       if (deal.fromCity === city.id || deal.toCity === city.id) {
-        gold += 3 + (seat.policies.exchange >= 3 ? 2 : 0);
+        gold += 3 + (seat.policies.exchange >= 3 ? 2 : 0) + (seat.nation === 'arabia' ? 2 : 0);
       }
     }
   }
@@ -484,13 +512,19 @@ export function getOrderEffectiveProduction(state: MatchState, city: CityState, 
     if (seat.policies.art >= 2) pct += 15;
     return floorCents(baseProd * (1 + pct / 100));
   }
-  if (kind === 'unit' && refId === 'settler') {
-    if (seat.course === 'expansion') pct += 35;
-    const happy = computeHappiness(state, seat.id).total;
-    let prod = floorCents(baseProd * (1 + pct / 100));
-    if (happy < -5) prod = floorCents(prod * 0.5);
-    else if (happy < 0) prod = floorCents(prod * 0.75);
-    return prod;
+  if (kind === 'unit') {
+    if (refId === 'settler') {
+      if (seat.course === 'expansion') pct += 35;
+      const happy = computeHappiness(state, seat.id).total;
+      let prod = floorCents(baseProd * (1 + pct / 100));
+      if (happy < -5) prod = floorCents(prod * 0.5);
+      else if (happy < 0) prod = floorCents(prod * 0.75);
+      return prod;
+    }
+    const uDef = UNIT_TYPES[refId as UnitTypeId];
+    if (uDef && !uDef.civilian && seat.nation === 'germany') {
+      return floorCents(baseProd * 1.15);
+    }
   }
   return baseProd;
 }
@@ -550,8 +584,8 @@ export function pickNextBorderTile(state: MatchState, city: CityState): Coord | 
   return [candidates[0]!.q, candidates[0]!.r];
 }
 
-export function buyTileCost(): number {
-  return BUY_TILE_COST;
+export function buyTileCost(nation?: string): number {
+  return getBuyTileCost(nation ?? 'rome');
 }
 
 export function getSortedOwnCoords(coords: Coord[]): Coord[] {

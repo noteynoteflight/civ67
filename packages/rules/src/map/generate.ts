@@ -1,7 +1,9 @@
 import {
+  NATURAL_WONDERS,
   RESOURCES,
   TERRAINS,
   getMapSizeForPlayers,
+  type NaturalWonderId,
   type ResourceId,
   type TerrainId,
 } from '@veka/content';
@@ -323,6 +325,27 @@ export function generateMap(
       if (tooClose) continue;
       c.ruins = true;
       placedRuins++;
+    }
+
+    // Place Natural Wonders (distinctive Civ exploration landmarks)
+    const wonderOrder = NATURAL_WONDERS.slice().sort(() => rng() - 0.5);
+    const targetWonders = Math.min(wonderOrder.length, playerCount <= 2 ? 2 : playerCount <= 4 ? 3 : 4);
+    const placedWonderCoords: Coord[] = [];
+    for (let wi = 0; wi < targetWonders; wi++) {
+      const wDef = wonderOrder[wi]!;
+      const pool = Object.values(tiles).filter((t) => {
+        if (t.ruins || t.resource || t.naturalWonder) return false;
+        if (bestStarts.some((s) => hexDist(s, [t.q, t.r]) < 4)) return false;
+        if (placedWonderCoords.some((p) => hexDist(p, [t.q, t.r]) < 6)) return false;
+        if (wDef.id === 'reef') return t.terrain === 'coast';
+        if (wDef.id === 'sinai') return t.terrain === 'desert' || t.terrain === 'hills' || t.terrain === 'plains';
+        if (wDef.id === 'kilimanjaro') return t.terrain === 'hills' || t.terrain === 'plains' || t.terrain === 'grassland';
+        return t.terrain === 'grassland' || t.terrain === 'forest' || t.terrain === 'plains';
+      });
+      if (pool.length === 0) continue;
+      const pick = pool[Math.floor(rng() * pool.length)]!;
+      pick.naturalWonder = wDef.id as NaturalWonderId;
+      placedWonderCoords.push([pick.q, pick.r]);
     }
 
     return { width, height, subSeed, tiles, starts: bestStarts };

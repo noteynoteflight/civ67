@@ -74,6 +74,92 @@ export type ResourceId =
   | 'horses'
   | 'oil';
 
+export const AMERICA_BUY_TILE_COST = 18 as const;
+
+export function getBuyTileCost(nation: NationId | string): number {
+  return nation === 'america' ? AMERICA_BUY_TILE_COST : BUY_TILE_COST;
+}
+
+export type NaturalWonderId = 'kilimanjaro' | 'reef' | 'fountain' | 'sinai';
+
+export interface NaturalWonderDef {
+  id: NaturalWonderId;
+  name: string;
+  description: string;
+  food: number;
+  production: number;
+  gold: number;
+  science: number;
+  culture: number;
+  happiness: number;
+  color: string;
+  firstGold: number;
+  laterGold: number;
+}
+
+export const NATURAL_WONDERS: readonly NaturalWonderDef[] = [
+  {
+    id: 'kilimanjaro',
+    name: 'Килиманджаро',
+    description: 'Величественный вулкан с плодородными склонами',
+    food: 1,
+    production: 2,
+    gold: 0,
+    science: 0,
+    culture: 2,
+    happiness: 1,
+    color: '#D99E52',
+    firstGold: 60,
+    laterGold: 30,
+  },
+  {
+    id: 'reef',
+    name: 'Большой барьер',
+    description: 'Живое чудо коралловых морей',
+    food: 2,
+    production: 0,
+    gold: 1,
+    science: 2,
+    culture: 0,
+    happiness: 1,
+    color: '#4CC2C4',
+    firstGold: 60,
+    laterGold: 30,
+  },
+  {
+    id: 'fountain',
+    name: 'Источник юности',
+    description: 'Древний ключ, дарующий здоровье и вдохновение',
+    food: 2,
+    production: 0,
+    gold: 2,
+    science: 0,
+    culture: 2,
+    happiness: 2,
+    color: '#7FE0A8',
+    firstGold: 65,
+    laterGold: 35,
+  },
+  {
+    id: 'sinai',
+    name: 'Гора Синай',
+    description: 'Священная вершина посреди песков',
+    food: 0,
+    production: 1,
+    gold: 0,
+    science: 2,
+    culture: 3,
+    happiness: 1,
+    color: '#E5B977',
+    firstGold: 60,
+    laterGold: 30,
+  },
+];
+
+export const NATURAL_WONDER_BY_ID: Record<NaturalWonderId, NaturalWonderDef> = Object.fromEntries(
+  NATURAL_WONDERS.map((w) => [w.id, w]),
+) as Record<NaturalWonderId, NaturalWonderDef>;
+
 export type NationId =
   | 'rome'
   | 'egypt'
@@ -82,7 +168,15 @@ export type NationId =
   | 'china'
   | 'japan'
   | 'mali'
-  | 'england';
+  | 'england'
+  | 'russia'
+  | 'germany'
+  | 'france'
+  | 'arabia'
+  | 'babylon'
+  | 'korea'
+  | 'aztec'
+  | 'america';
 
 export type CourseId = 'tradition' | 'expansion';
 
@@ -455,7 +549,128 @@ export const NATIONS: readonly NationDef[] = [
     uniqueBuilding: { replaces: 'port', name: 'Верфь', bonusProduction: 3 },
     capitalNames: ['Лондон', 'Йорк', 'Бристоль', 'Оксфорд', 'Плимут', 'Кентербери', 'Дувр', 'Ливерпуль'],
   },
+  {
+    id: 'russia',
+    name: 'Россия',
+    color: '#8E3E33',
+    secondaryColor: '#E5C675',
+    emblem: '✦',
+    traitName: 'Сибирские просторы',
+    traitDescription: '+1 пр. с работающих железных, конных и нефтяных клеток',
+    uniqueUnit: { replaces: 'cavalry', name: 'Казак', melee: 25, attackBonus: 2 },
+    capitalNames: ['Москва', 'Новгород', 'Петербург', 'Казань', 'Владимир', 'Тверь', 'Ярославль', 'Смоленск'],
+  },
+  {
+    id: 'germany',
+    name: 'Германия',
+    color: '#5B6770',
+    secondaryColor: '#E8E3D5',
+    emblem: '✚',
+    traitName: 'Ганза и порядок',
+    traitDescription: '+15% производства военных отрядов',
+    uniqueUnit: { replaces: 'swordsman', name: 'Ландскнехт', attackBonus: 3 },
+    capitalNames: ['Берлин', 'Гамбург', 'Мюнхен', 'Кёльн', 'Франкфурт', 'Дрезден', 'Бремен', 'Нюрнберг'],
+  },
+  {
+    id: 'france',
+    name: 'Франция',
+    color: '#3B5C8C',
+    secondaryColor: '#F2D785',
+    emblem: '⚜',
+    traitName: 'Город огней',
+    traitDescription: '+1 культуры в каждом городе',
+    uniqueUnit: { replaces: 'infantry', name: 'Мушкетёр', melee: 35 },
+    capitalNames: ['Париж', 'Лион', 'Марсель', 'Орлеан', 'Бордо', 'Руан', 'Тулуза', 'Нант'],
+  },
+  {
+    id: 'arabia',
+    name: 'Аравия',
+    color: '#3D7A5A',
+    secondaryColor: '#E8D595',
+    emblem: '☽',
+    traitName: 'Шёлковый караван',
+    traitDescription: '+2 золота с каждого активного торгового маршрута',
+    uniqueBuilding: { replaces: 'market', name: 'Базар', bonusGold: 2, bonusCulture: 1 },
+    capitalNames: ['Багдад', 'Мекка', 'Дамаск', 'Медина', 'Каир', 'Алеппо', 'Кордова', 'Басра'],
+  },
+  {
+    id: 'babylon',
+    name: 'Вавилон',
+    color: '#2A7B88',
+    secondaryColor: '#F0D88A',
+    emblem: '◈',
+    traitName: 'Врата науки',
+    traitDescription: '+2 науки в столице',
+    uniqueUnit: { replaces: 'archer', name: 'Вавилонский лучник', ranged: 15, melee: 9 },
+    capitalNames: ['Вавилон', 'Ур', 'Ниппур', 'Урук', 'Лагаш', 'Сиппар', 'Борсиппа', 'Аккад'],
+  },
+  {
+    id: 'korea',
+    name: 'Корея',
+    color: '#394D8F',
+    secondaryColor: '#E8C5B0',
+    emblem: '◐',
+    traitName: 'Зал достойных',
+    traitDescription: '+1 науки от Библиотек и Университетов',
+    uniqueUnit: { replaces: 'catapult', name: 'Хвачха', ranged: 21 },
+    capitalNames: ['Сеул', 'Пусан', 'Кёнджу', 'Пхеньян', 'Тэгу', 'Инчхон', 'Чонджу', 'Кэсон'],
+  },
+  {
+    id: 'aztec',
+    name: 'Ацтеки',
+    color: '#2B8A7E',
+    secondaryColor: '#D9644A',
+    emblem: '❖',
+    traitName: 'Цветочные войны',
+    traitDescription: '+8 культуры за каждый уничтоженный вражеский отряд',
+    uniqueBuilding: { replaces: 'granary', name: 'Плавучие сады', bonusHappiness: 1 },
+    capitalNames: ['Теночтитлан', 'Тескоко', 'Тлакопан', 'Тласкала', 'Чолула', 'Цинцунцан', 'Малиналько', 'Сочимилько'],
+  },
+  {
+    id: 'america',
+    name: 'Америка',
+    color: '#2C496E',
+    secondaryColor: '#E06055',
+    emblem: '★',
+    traitName: 'Дикий фронтир',
+    traitDescription: '+1 обзор сухопутным отрядам, покупка клеток за 18 зол.',
+    uniqueUnit: { replaces: 'infantry', name: 'Минитмен', attackBonus: 3 },
+    capitalNames: ['Вашингтон', 'Нью-Йорк', 'Бостон', 'Филадельфия', 'Чикаго', 'Сиэтл', 'Атланта', 'Денвер'],
+  },
 ];
+
+export const ERA_QUOTES: Record<EraId, string> = {
+  0: '«Всякая великая держава начинается с первого очага и первой борозды.»',
+  1: '«Мрамор помнит законы и торговые пути дольше, чем имена царей.»',
+  2: '«Печатное слово и крепкий щит меняют судьбы целых королевств.»',
+  3: '«Пар и сталь стирают расстояния, измеряя мир уже не милями, а часами.»',
+  4: '«Человечество взглянуло на звёзды и впервые подумало о новом доме.»',
+};
+
+export const TECH_QUOTES: Record<TechId, string> = {
+  craft: '«Умелые руки превращают камень и руду в опору цивилизации.»',
+  writing: '«Слово, записанное на глине или бумаге, переживает века.»',
+  masonry: '«Кто умеет возводить стены, тот выбирает, кого впускать внутрь.»',
+  trade: '«Там, где идут караваны, чаще звучит договор, а не меч.»',
+  citizenship_tech: '«Город крепок не только башнями, но и согласием его жителей.»',
+  navigation: '«Компас и парус превратили океан из преграды в дорогу.»',
+  education: '«Свет знаний умножается каждый раз, когда им делятся.»',
+  printing: '«Один станок разносит мысль быстрее сотни гонцов.»',
+  mechanics: '«Рычаг и колесо дарят человеку силу великанов.»',
+  steam: '«Кипящая вода привела в движение фабрики и целую эпоху.»',
+  engine: '«Мотор дал скорость тем, кто осмелился оставить лошадь позади.»',
+  ballistics: '«Точный расчёт изменил само искусство войны.»',
+  rocketry: '«Чтобы покинуть Землю, нужно сначала рассчитать путь к небу.»',
+  computing: '«Машина не устаёт считать, освобождая разум для открытий.»',
+  comms: '«Мир стал одной площадью, где голос слышен на другом краю океана.»',
+};
+
+export const WONDER_QUOTES: Record<WonderId, string> = {
+  gardens: '«Сады, поднятые к небу, становятся легендой ещё при жизни строителей.»',
+  lighthouse: '«Огонь на высокой башне спасает корабли и приносит славу гавани.»',
+  academy: '«Собрание мудрецов двигает историю быстрее, чем любая армия.»',
+  opera: '«Белые паруса музыки возвышают город над суетой эпох.»',
+};
 
 export const NATION_BY_ID: Record<NationId, NationDef> = Object.fromEntries(
   NATIONS.map((n) => [n.id, n]),

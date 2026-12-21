@@ -123,6 +123,33 @@ class SoundEngine {
       this.tone(f, f, 0.35, 'triangle', 0.08, i * 0.12);
     });
   }
+
+  wonder(): void {
+    [293.66, 369.99, 440, 587.33, 739.99].forEach((f, i) => {
+      this.tone(f, f, 0.55, 'triangle', 0.07, i * 0.11);
+    });
+  }
+
+  era(): void {
+    [261.63, 392, 523.25, 659.25].forEach((f, i) => {
+      this.tone(f, f, 0.6, 'triangle', 0.075, i * 0.13);
+    });
+  }
+
+  naturalWonder(): void {
+    [587.33, 739.99, 880, 1174.66].forEach((f, i) => {
+      this.tone(f, f * 1.005, 0.42, 'sine', 0.06, i * 0.09);
+    });
+  }
+
+  diplomacy(): void {
+    this.tone(440, 440, 0.16, 'sine', 0.05, 0);
+    this.tone(554.37, 554.37, 0.24, 'sine', 0.055, 0.09);
+  }
+
+  border(): void {
+    this.tone(329.63, 440, 0.14, 'triangle', 0.045, 0);
+  }
 }
 
 export const sfx = new SoundEngine();
