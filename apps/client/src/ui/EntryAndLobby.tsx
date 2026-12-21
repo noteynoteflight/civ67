@@ -194,6 +194,13 @@ export function EntryFolioScreen(p: EntryProps) {
                   <span className="atlas-dossier-trait">{activeNation.traitName}</span>
                 </div>
                 <div className="atlas-dossier-desc">{activeNation.traitDescription}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap', fontSize: 11, color: '#5c4b34' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                    <span style={{ width: 10, height: 10, borderRadius: 2, background: activeNation.color, border: '1px solid #3d3122' }} />
+                    <span style={{ width: 10, height: 10, borderRadius: 2, background: activeNation.secondaryColor, border: '1px solid #3d3122' }} />
+                  </span>
+                  <span>Города: {activeNation.capitalNames.slice(0, 4).join(', ')}</span>
+                </div>
               </div>
             </div>
           )}
@@ -246,7 +253,7 @@ export function EntryFolioScreen(p: EntryProps) {
             </div>
           </div>
 
-          <MapPreviewCanvas preview={preview} loading={loading} height={210} />
+          <MapPreviewCanvas preview={preview} loading={loading} height={172} />
 
           {preview && (
             <div className="atlas-map-stats tabular">
@@ -322,7 +329,7 @@ export function EntryFolioScreen(p: EntryProps) {
                     onChange={(e) => setMod('mapSize', e.target.value as GameModifiers['mapSize'])}
                   >
                     {MAP_SIZE_PRESETS.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name} ({s.hint})</option>
+                      <option key={s.id} value={s.id} title={s.hint}>{s.name}</option>
                     ))}
                   </select>
                 </label>
@@ -355,8 +362,8 @@ export function EntryFolioScreen(p: EntryProps) {
                     value={p.modifiers.startingGold}
                     onChange={(e) => setMod('startingGold', Number(e.target.value))}
                   >
-                    <option value={45}>45 (стандарт)</option>
-                    <option value={100}>100 (бодрый старт)</option>
+                    <option value={45}>45 (база)</option>
+                    <option value={100}>100 (бодро)</option>
                     <option value={200}>200 (изобилие)</option>
                   </select>
                 </label>
@@ -375,8 +382,8 @@ export function EntryFolioScreen(p: EntryProps) {
                 </label>
               </div>
               <div className="atlas-checks">
-                <label><input type="checkbox" checked={p.modifiers.ruinsEnabled} onChange={(e) => setMod('ruinsEnabled', e.target.checked)} /> Древние руины</label>
-                <label><input type="checkbox" checked={p.modifiers.extraScout} onChange={(e) => setMod('extraScout', e.target.checked)} /> +1 разведчик на старте</label>
+                <label><input type="checkbox" checked={p.modifiers.ruinsEnabled} onChange={(e) => setMod('ruinsEnabled', e.target.checked)} /> Руины</label>
+                <label><input type="checkbox" checked={p.modifiers.extraScout} onChange={(e) => setMod('extraScout', e.target.checked)} /> +1 разведчик</label>
                 <label><input type="checkbox" checked={p.modifiers.victoryConquest} onChange={(e) => setMod('victoryConquest', e.target.checked)} /> Завоевание</label>
                 <label><input type="checkbox" checked={p.modifiers.victoryScience} onChange={(e) => setMod('victoryScience', e.target.checked)} /> Наука</label>
                 <label><input type="checkbox" checked={p.modifiers.victoryCulture} onChange={(e) => setMod('victoryCulture', e.target.checked)} /> Культура</label>

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TERRAINS, type TerrainId } from '@veka/content';
 import type { MapPreviewResponse } from '@veka/protocol';
 import { axialToPixel } from '../map/hexMath';
@@ -11,6 +11,15 @@ interface Props {
 
 export function MapPreviewCanvas({ preview, loading = false, height = 220 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [sizeTick, setSizeTick] = useState(0);
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setSizeTick((t) => t + 1));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -135,7 +144,7 @@ export function MapPreviewCanvas({ preview, loading = false, height = 220 }: Pro
     ctx.strokeStyle = 'rgba(232, 214, 174, 0.28)';
     ctx.lineWidth = 1;
     ctx.strokeRect(4, 4, cssW - 8, cssH - 8);
-  }, [preview, height]);
+  }, [preview, height, sizeTick]);
 
   return (
     <div className="atlas-preview-frame" style={{ height }}>
