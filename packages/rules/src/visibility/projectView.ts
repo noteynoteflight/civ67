@@ -108,7 +108,10 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
         hasWorldFair: liveCity.projectsCompleted.includes('world_fair'),
         wonders: liveCity.wonders.slice(),
         seenTurn: state.turn,
-        canShoot: liveCity.owner === seatId && liveCity.lastShotTurn !== state.turn,
+        canShoot:
+          liveCity.owner === seatId &&
+          liveCity.lastShotTurn !== state.turn &&
+          (liveCity.lastShotAt === 0 || nowMs >= liveCity.lastShotAt + ATTACK_COOLDOWN_MS),
         strength: getCityStrength(state, liveCity),
         ...(turnsToGrow !== undefined ? { turnsToGrow } : {}),
         ...(buildingName !== null ? { buildingName, buildingTurnsLeft } : {}),

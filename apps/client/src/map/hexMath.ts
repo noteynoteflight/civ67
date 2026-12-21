@@ -1,5 +1,5 @@
-import { ERAS, TERRAINS, getUnitStats, type NationId, type TerrainId } from '@veka/content';
-import type { CombatForecast, Coord, PlayerView, TileView, UnitView } from '@veka/protocol';
+import { ERAS, MIN_CITY_DISTANCE, TERRAINS, UNIT_TYPES, getUnitStats, type NationId, type TerrainId } from '@veka/content';
+import type { CityDetailView, CombatForecast, Coord, PlayerView, TileView, UnitView } from '@veka/protocol';
 
 export const HEX_SIZE = 38;
 export const SQRT3 = Math.sqrt(3);
@@ -305,6 +305,116 @@ export function previewUnitPath(
     }
     return { coord, turnNum };
   });
+}
+
+export function computeReachableTiles(
+  view: PlayerView,
+  tileMap: Map<string, TileView>,
+  unit: UnitView,
+): Set<string> {
+  const result = new Set<string>();
+  if (unit.moves <= 0) return result;
+  const seatMap = new Map(view.seats.map((s) => [s.id, s]));
+  const startKey = tileKey(unit.q, unit.r);
+  const bestCost = new Map<string, number>([[startKey, 0]]);
+  const open: { coord: Coord; cost: number }[] = [{ coord: [unit.q, unit.r], cost: 0 }];
+  const hasNav = view.self.techs.includes('navigation');
+
+  let guard = 0;
+  while (open.length > 0 && guard++ < 180) {
+    open.sort((a, b) => a.cost - b.cost);
+    const cur = open.shift()!;
+    const ck = tileKey(cur.coord[0], cur.coord[1]);
+    if (cur.cost > (bestCost.get(ck) ?? Infinity)) continue;
+    const ft = tileMap.get(ck);
+
+    for (const [dq, dr] of HEX_DIRS) {
+      const nq = cur.coord[0] + dq;
+      const nr = cur.coord[1] + dr;
+      const nk = tileKey(nq, nr);
+      const nt = tileMap.get(nk);
+      if (!nt || nt.state === 'hidden' || !nt.terrain) continue;
+      if (nt.terrain === 'mountain') continue;
+      const isWater = nt.terrain === 'coast' || nt.terrain === 'ocean';
+      if (unit.naval && !isWater) continue;
+      if (!unit.naval && isWater && !hasNav) continue;
+      if (nt.city && nt.city.owner !== unit.owner) continue;
+      if (nt.ownerSeat && nt.ownerSeat !== unit.owner) {
+        const s = seatMap.get(nt.ownerSeat);
+        if (s && s.relation !== 'war' && s.openBordersTurns <= 0) continue;
+      }
+      const blocker = view.units.find((u) => u.q === nq && u.r === nr);
+      if (blocker) {
+        if (blocker.owner === unit.owner && blocker.civilian === unit.civilian) continue;
+        if (blocker.owner !== unit.owner && !blocker.civilian) continue;
+      }
+
+      const td = TERRAINS[nt.terrain as TerrainId];
+      let stepCost = ft?.road && nt.road ? 0.5 : isWater ? 2 : td.moveCost;
+      if (!unit.naval && !isWater && ft && !(ft.road && nt.road)) {
+        const d = dirIndex(cur.coord, [nq, nr]);
+        if (d >= 0 && (ft.rivers?.includes(d) || nt.rivers?.includes((d + 3) % 6))) stepCost += 1;
+      }
+      const isEmbarkSwap = !unit.naval && ((unit.embarked && !isWater) || (!unit.embarked && isWater));
+      if (isEmbarkSwap && cur.cost > 0) continue;
+
+      const totalCost = isEmbarkSwap ? unit.moves : cur.cost + stepCost;
+      const canFirstHeavy = cur.cost === 0 && unit.moves >= unit.maxMoves - 0.01 && unit.maxMoves < stepCost;
+      if (totalCost > unit.moves + 0.001 && !canFirstHeavy) continue;
+
+      result.add(nk);
+      if (!canFirstHeavy && !isEmbarkSwap && totalCost < (bestCost.get(nk) ?? Infinity)) {
+        bestCost.set(nk, totalCost);
+        open.push({ coord: [nq, nr], cost: totalCost });
+      }
+    }
+  }
+  return result;
+}
+
+export function getCityEnemiesInRange(view: PlayerView, city: Pick<CityDetailView, 'q' | 'r'>): UnitView[] {
+  const seatMap = new Map(view.seats.map((s) => [s.id, s]));
+  return view.units.filter((u) => {
+    if (u.owner === view.mySeatId) return false;
+    if (seatMap.get(u.owner)?.relation !== 'war') return false;
+    return hexDist([city.q, city.r], [u.q, u.r]) <= 2;
+  });
+}
+
+export function previewCityShotDamage(
+  view: PlayerView,
+  tileMap: Map<string, TileView>,
+  city: { strength?: number },
+  target: UnitView,
+): number {
+  const attStr = city.strength ?? ERAS[view.self.era]?.cityStrength ?? 14;
+  const defStats = UNIT_TYPES[target.type as keyof typeof UNIT_TYPES];
+  const tTile = tileMap.get(tileKey(target.q, target.r));
+  const bonus = tTile?.terrain ? TERRAINS[tTile.terrain as TerrainId]?.defenseBonus ?? 0 : 0;
+  const defStr = (defStats?.melee ?? 10) * (1 + bonus);
+  return Math.max(8, Math.min(65, roundHalfUp((30 * attStr) / Math.max(1, defStr))));
+}
+
+export function previewSettleInfo(
+  view: PlayerView,
+  tileMap: Map<string, TileView>,
+  q: number,
+  r: number,
+): { ok: boolean; reason?: string } {
+  const t = tileMap.get(tileKey(q, r));
+  if (!t || !t.terrain) return { ok: false, reason: 'Неизвестная клетка' };
+  const td = TERRAINS[t.terrain as TerrainId];
+  if (!td?.settleable) return { ok: false, reason: 'Нельзя основать здесь' };
+  if (t.ownerSeat && t.ownerSeat !== view.mySeatId) return { ok: false, reason: 'Чужая территория' };
+  for (const tile of view.tiles) {
+    if (tile.city && hexDist([q, r], [tile.q, tile.r]) < MIN_CITY_DISTANCE) {
+      return { ok: false, reason: `Ближе ${MIN_CITY_DISTANCE} к ${tile.city.name}` };
+    }
+  }
+  if (view.units.some((u) => u.q === q && u.r === r && u.owner !== view.mySeatId)) {
+    return { ok: false, reason: 'На клетке враг' };
+  }
+  return { ok: true };
 }
 
 export function hexToNumber(hex: string): number {

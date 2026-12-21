@@ -74,6 +74,7 @@ export function GameModals({
   const [secondHalf, setSecondHalf] = useState(view.secondHalfSec);
   const [warConfirmSeat, setWarConfirmSeat] = useState<string | null>(null);
   const [onlyAvailable, setOnlyAvailable] = useState(true);
+  const [cityTab, setCityTab] = useState<'all' | 'building' | 'unit' | 'wonder' | 'project'>('all');
 
   if (!modal) return null;
 
@@ -223,195 +224,350 @@ export function GameModals({
             </>
           )}
 
-          {modal === 'city' && selectedCity && (
-            <>
-              <div className="grid-2">
-                <div className="card-item">
-                  <div style={{ fontWeight: 700 }}>
-                    Население: {selectedCity.population} · HP: {selectedCity.hp}/{selectedCity.maxHp} · Сила: {selectedCity.strength}
+          {modal === 'city' && selectedCity && (() => {
+            const effProd = Math.max(0.5, selectedCity.netProduction);
+            const turnsFor = (cost: number) => Math.max(1, Math.ceil(cost / effProd));
+            const growthTurns = selectedCity.netFood > 0
+              ? Math.max(1, Math.ceil((selectedCity.foodNeeded - selectedCity.foodStored) / selectedCity.netFood))
+              : null;
+            const borderTurns = selectedCity.netCulture > 0
+              ? Math.max(1, Math.ceil((selectedCity.cultureNeeded - selectedCity.cultureStored) / selectedCity.netCulture))
+              : null;
+
+            const recIds = new Set<string>();
+            if (!selectedCity.buildings.includes('granary') && selectedCity.netFood < 4) recIds.add('building:granary');
+            if (!selectedCity.buildings.includes('monument')) recIds.add('building:monument');
+            if (!selectedCity.buildings.includes('library') && view.self.techs.includes('writing')) recIds.add('building:library');
+            if (selectedCity.population >= 2 && view.cities.length < 3) recIds.add('unit:settler');
+            if (view.units.filter((u) => u.owner === view.mySeatId && !u.civilian).length < 2) recIds.add('unit:warrior');
+            if (!selectedCity.buildings.includes('market') && view.self.goldPerTurn < 5 && view.self.techs.includes('trade')) recIds.add('building:market');
+
+            const profileDesc: Record<CityProfileId, string> = {
+              growth: 'Максимум еды и быстрого роста населения',
+              production: 'Максимум молотков для стройки и армии',
+              science: 'Приоритет роста и науки',
+              trade: 'Максимум золота и торговых клеток',
+              defense: 'Упор на производство и защиту города',
+              balance: 'Сбалансированный выбор клеток',
+            };
+
+            const showBuildings = cityTab === 'all' || cityTab === 'building';
+            const showUnits = cityTab === 'all' || cityTab === 'unit';
+            const showWonders = cityTab === 'all' || cityTab === 'wonder';
+            const showProjects = cityTab === 'all' || cityTab === 'project';
+
+            return (
+              <>
+                <div className="grid-2">
+                  <div className="card-item">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                      <strong>Население: {selectedCity.population}</strong>
+                      <span className="ctx-sub tabular">HP {selectedCity.hp}/{selectedCity.maxHp} · Сила {selectedCity.strength}</span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      <div className="ctx-sub tabular" style={{ fontSize: 11, display: 'flex', justifyContent: 'space-between' }}>
+                        <span>Рост города ({selectedCity.netFood >= 0 ? `+${selectedCity.netFood}` : selectedCity.netFood} еды/х.)</span>
+                        <span>{Math.floor(selectedCity.foodStored)}/{selectedCity.foodNeeded}{growthTurns ? ` · ${growthTurns} х.` : ' · стоп'}</span>
+                      </div>
+                      <div className="hp-bar">
+                        <div style={{ width: `${Math.min(100, Math.round((selectedCity.foodStored / Math.max(1, selectedCity.foodNeeded)) * 100))}%`, background: '#58c47a' }} />
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      <div className="ctx-sub tabular" style={{ fontSize: 11, display: 'flex', justifyContent: 'space-between' }}>
+                        <span>Расширение границ (+{selectedCity.netCulture} кул./х.)</span>
+                        <span>{Math.floor(selectedCity.cultureStored)}/{selectedCity.cultureNeeded}{borderTurns ? ` · ${borderTurns} х.` : ''}</span>
+                      </div>
+                      <div className="hp-bar">
+                        <div style={{ width: `${Math.min(100, Math.round((selectedCity.cultureStored / Math.max(1, selectedCity.cultureNeeded)) * 100))}%`, background: '#b48ce2' }} />
+                      </div>
+                    </div>
+                    <div className="ctx-sub tabular" style={{ fontSize: 12 }}>
+                      ⚒ Пр. +{selectedCity.netProduction} · 💰 Зол. +{selectedCity.netGold} · 🧪 Нау. +{selectedCity.netScience}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
+                      <span className="ctx-sub" style={{ fontSize: 12 }}>Фокус:</span>
+                      <select
+                        className="select"
+                        style={{ flex: 1, fontSize: 12, padding: '3px 6px' }}
+                        value={selectedCity.profile}
+                        title={profileDesc[selectedCity.profile as CityProfileId]}
+                        onChange={(e) =>
+                          onSend({
+                            type: 'PROFILE',
+                            city: selectedCity.id,
+                            profile: e.target.value as CityProfileId,
+                          } as Omit<Command, 'id' | 'turn'>)
+                        }
+                      >
+                        {CITY_PROFILES.map((p) => (
+                          <option key={p.id} value={p.id}>{p.name} — {profileDesc[p.id]}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="ctx-sub" style={{ fontSize: 11 }}>
+                      💡 Закройте окно и кликните по своей клетке, чтобы закрепить жителя (зелёная точка — авто, золотая — закреплена).
+                    </div>
                   </div>
-                  <div className="ctx-sub tabular">
-                    Еда: {selectedCity.netFood >= 0 ? '+' : ''}{selectedCity.netFood} ({selectedCity.foodStored}/{selectedCity.foodNeeded}) ·
-                    Пр.: +{selectedCity.netProduction} · Зо.: +{selectedCity.netGold} ·
-                    Нау.: +{selectedCity.netScience} · Кул.: +{selectedCity.netCulture}
+
+                  <div className="card-item">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong>Очередь производства ({selectedCity.queue.length}/5)</strong>
+                      <span className="ctx-sub tabular" style={{ fontSize: 11 }}>Казна: 💰 {Math.floor(view.self.gold)}</span>
+                    </div>
+                    {selectedCity.queue.length === 0 ? (
+                      <div className="card-item" style={{ background: '#132427', borderStyle: 'dashed' }}>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                          {selectedCity.autoBuilding
+                            ? `⚙ Авто-стройка: ${selectedCity.autoBuilding.name} (~${selectedCity.autoBuilding.turnsLeft} х.)`
+                            : '⚙ Нет доступных построек — 2 пр. → 1 зол.'}
+                        </div>
+                        <div className="ctx-sub" style={{ fontSize: 11 }}>
+                          Выберите любую карточку ниже, чтобы поставить её первой в очередь.
+                        </div>
+                      </div>
+                    ) : (
+                      selectedCity.queue.map((q, idx) => {
+                        const pct = Math.min(100, Math.round((q.invested / Math.max(1, q.cost)) * 100));
+                        const buyCost = q.cost * GOLD_BUY_MULTIPLIER;
+                        const canRush = (q.kind === 'building' || q.kind === 'unit') && view.self.gold >= buyCost;
+                        return (
+                          <div key={`${q.kind}:${q.refId}:${idx}`} className="card-item" style={{ padding: '6px 8px', gap: 4 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                              <strong style={{ flex: 1 }}>
+                                {idx + 1}. {q.name}
+                              </strong>
+                              <span className="ctx-sub tabular" style={{ fontSize: 11 }}>{q.turnsLeft} х.</span>
+                              {(q.kind === 'building' || q.kind === 'unit') && (
+                                <button
+                                  className="btn btn-xs gold"
+                                  disabled={!canRush}
+                                  title={canRush ? 'Купить немедленно за золото' : `Нужно ${buyCost} золота`}
+                                  onClick={() => {
+                                    sfx.coin();
+                                    onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: q.kind, refId: q.refId } } as Omit<Command, 'id' | 'turn'>);
+                                  }}
+                                >
+                                  💰 {buyCost}
+                                </button>
+                              )}
+                              <button
+                                className="btn btn-xs"
+                                disabled={idx === 0}
+                                onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_up', index: idx } as Omit<Command, 'id' | 'turn'>)}
+                              >↑</button>
+                              <button
+                                className="btn btn-xs"
+                                disabled={idx === selectedCity.queue.length - 1}
+                                onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_down', index: idx } as Omit<Command, 'id' | 'turn'>)}
+                              >↓</button>
+                              <button
+                                className="btn btn-xs danger"
+                                onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'remove', index: idx } as Omit<Command, 'id' | 'turn'>)}
+                              >✕</button>
+                            </div>
+                            <div className="hp-bar" style={{ height: 5 }}>
+                              <div style={{ width: `${pct}%`, background: '#e5b142' }} />
+                            </div>
+                            <div className="ctx-sub tabular" style={{ fontSize: 10 }}>
+                              Прогресс: {Math.floor(q.invested)}/{q.cost} пр. ({pct}%)
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                    <span className="ctx-sub">Профиль:</span>
-                    <select
-                      className="select"
-                      value={selectedCity.profile}
-                      onChange={(e) =>
-                        onSend({
-                          type: 'PROFILE',
-                          city: selectedCity.id,
-                          profile: e.target.value as CityProfileId,
-                        } as Omit<Command, 'id' | 'turn'>)
-                      }
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {([
+                      ['all', 'Все'],
+                      ['building', 'Постройки'],
+                      ['unit', 'Отряды'],
+                      ['wonder', 'Чудеса'],
+                      ['project', 'Проекты'],
+                    ] as const).map(([id, label]) => (
+                      <button
+                        key={id}
+                        className={`btn btn-xs ${cityTab === id ? 'gold' : ''}`}
+                        onClick={() => setCityTab(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="ctx-sub" style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12 }}>
+                    <input type="checkbox" checked={onlyAvailable} onChange={(e) => setOnlyAvailable(e.target.checked)} />
+                    Только доступные
+                  </label>
+                </div>
+
+                <div className="grid-3">
+                  {showBuildings && BUILDINGS.filter((b) => {
+                    if (selectedCity.buildings.includes(b.id)) return false;
+                    if (!onlyAvailable) return true;
+                    return (!b.tech || view.self.techs.includes(b.tech)) && (!b.requiresBuilding || selectedCity.buildings.includes(b.requiresBuilding));
+                  }).map((b) => {
+                    const buyCost = b.cost * GOLD_BUY_MULTIPLIER;
+                    const techMissing = b.tech && !view.self.techs.includes(b.tech);
+                    const reqMissing = b.requiresBuilding && !selectedCity.buildings.includes(b.requiresBuilding);
+                    const canQueue = selectedCity.queue.length < 5 && !techMissing && !reqMissing;
+                    const canBuy = view.self.gold >= buyCost && !techMissing && !reqMissing;
+                    const isRec = recIds.has(`building:${b.id}`);
+                    const disabledReason = techMissing
+                      ? `Нужна технология`
+                      : reqMissing
+                        ? `Нужна постройка`
+                        : view.self.gold < buyCost
+                          ? `Для покупки: ещё ${Math.ceil(buyCost - view.self.gold)} зол.`
+                          : '';
+                    return (
+                      <div key={b.id} className={`card-item ${isRec ? 'recommended' : ''}`}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                          <strong style={{ fontSize: 13 }}>{getBuildingDisplayName(b.id, nation)}</strong>
+                          <span className="ctx-sub tabular" style={{ fontSize: 11, color: 'var(--gold-bright)' }}>{turnsFor(b.cost)} х.</span>
+                        </div>
+                        <div className="ctx-sub" style={{ fontSize: 11 }}>{b.effectLabel}</div>
+                        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                          {isRec && <span className="status-badge gold">★ Совет</span>}
+                          <span className="ctx-sub tabular" style={{ fontSize: 10 }}>{b.cost} пр.</span>
+                        </div>
+                        <div style={{ display: 'flex', gap: 4, marginTop: 'auto' }}>
+                          <button
+                            className="btn btn-xs primary"
+                            disabled={!canQueue}
+                            onClick={() => {
+                              sfx.click();
+                              onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'building', refId: b.id } } as Omit<Command, 'id' | 'turn'>);
+                            }}
+                          >
+                            В очередь
+                          </button>
+                          <button
+                            className="btn btn-xs gold"
+                            disabled={!canBuy}
+                            title={disabledReason || 'Купить мгновенно'}
+                            onClick={() => {
+                              sfx.coin();
+                              onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: 'building', refId: b.id } } as Omit<Command, 'id' | 'turn'>);
+                            }}
+                          >
+                            💰 {buyCost}
+                          </button>
+                        </div>
+                        {disabledReason && (techMissing || reqMissing) && (
+                          <div className="ctx-sub" style={{ fontSize: 10, color: '#f08a84' }}>{disabledReason}</div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {showUnits && Object.values(UNIT_TYPES).filter((u) => {
+                    if (!onlyAvailable) return true;
+                    if (u.tech && !view.self.techs.includes(u.tech)) return false;
+                    if (u.resource && (view.self.supply[u.resource]?.available ?? 0) < 1) return false;
+                    return true;
+                  }).map((u) => {
+                    const buyCost = u.cost * GOLD_BUY_MULTIPLIER;
+                    const techMissing = u.tech && !view.self.techs.includes(u.tech);
+                    const resMissing = u.resource && (view.self.supply[u.resource]?.available ?? 0) < 1;
+                    const popMissing = u.id === 'settler' && selectedCity.population < 2;
+                    const canQueue = selectedCity.queue.length < 5 && !techMissing && !resMissing;
+                    const canBuy = view.self.gold >= buyCost && !techMissing && !resMissing && !popMissing;
+                    const isRec = recIds.has(`unit:${u.id}`) && !popMissing;
+                    const lockText = techMissing
+                      ? 'Нужна технология'
+                      : resMissing
+                        ? `Нет ресурса: ${RESOURCES[u.resource!]?.name}`
+                        : popMissing
+                          ? 'Для найма нужно нас. ≥ 2'
+                          : '';
+                    return (
+                      <div key={u.id} className={`card-item ${isRec ? 'recommended' : ''}`}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                          <strong style={{ fontSize: 13 }}>{u.symbol} {getUnitDisplayName(u.id, nation)}</strong>
+                          <span className="ctx-sub tabular" style={{ fontSize: 11, color: 'var(--gold-bright)' }}>{turnsFor(u.cost)} х.</span>
+                        </div>
+                        <div className="ctx-sub" style={{ fontSize: 11 }}>
+                          {u.civilian ? 'Основать новый город (−1 житель)' : `Сила ${u.ranged > 0 ? `${u.melee}/${u.ranged}` : u.melee} · Ход ${u.moves}`}
+                          {u.resource ? ` · ${RESOURCES[u.resource]?.name}` : ''}
+                        </div>
+                        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                          {isRec && <span className="status-badge gold">★ Совет</span>}
+                          <span className="ctx-sub tabular" style={{ fontSize: 10 }}>{u.cost} пр.</span>
+                        </div>
+                        <div style={{ display: 'flex', gap: 4, marginTop: 'auto' }}>
+                          <button
+                            className="btn btn-xs primary"
+                            disabled={!canQueue}
+                            onClick={() => {
+                              sfx.click();
+                              onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'unit', refId: u.id } } as Omit<Command, 'id' | 'turn'>);
+                            }}
+                          >
+                            В очередь
+                          </button>
+                          <button
+                            className="btn btn-xs gold"
+                            disabled={!canBuy}
+                            title={lockText || 'Нанять мгновенно'}
+                            onClick={() => {
+                              sfx.coin();
+                              onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: 'unit', refId: u.id } } as Omit<Command, 'id' | 'turn'>);
+                            }}
+                          >
+                            💰 {buyCost}
+                          </button>
+                        </div>
+                        {lockText && <div className="ctx-sub" style={{ fontSize: 10, color: '#f08a84' }}>{lockText}</div>}
+                      </div>
+                    );
+                  })}
+
+                  {showWonders && WONDERS.filter((w) => !view.wondersTaken[w.id] && (!onlyAvailable || view.self.era >= w.era)).map((w) => (
+                    <button
+                      key={w.id}
+                      className="card-item"
+                      style={{ cursor: 'pointer', textAlign: 'left', borderColor: 'var(--gold-bright)' }}
+                      disabled={selectedCity.queue.length >= 5 || view.self.era < w.era}
+                      onClick={() => {
+                        sfx.click();
+                        onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'wonder', refId: w.id } } as Omit<Command, 'id' | 'turn'>);
+                      }}
                     >
-                      {CITY_PROFILES.map((p) => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
-                      ))}
-                    </select>
-                  </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
+                        <strong style={{ fontSize: 13, color: 'var(--gold-bright)' }}>★ {w.name}</strong>
+                        <span className="ctx-sub tabular" style={{ fontSize: 11 }}>{turnsFor(w.cost)} х.</span>
+                      </div>
+                      <div className="ctx-sub" style={{ fontSize: 11 }}>{w.effectLabel}</div>
+                      <div className="ctx-sub tabular" style={{ fontSize: 10 }}>Чудо света · {w.cost} пр.</div>
+                    </button>
+                  ))}
+
+                  {showProjects && PROJECTS.filter((p) => !onlyAvailable || p.techs.every((t) => view.self.techs.includes(t))).map((p) => (
+                    <button
+                      key={p.id}
+                      className="card-item"
+                      style={{ cursor: 'pointer', textAlign: 'left', borderColor: '#78c8e8' }}
+                      disabled={selectedCity.queue.length >= 5 || !p.techs.every((t) => view.self.techs.includes(t))}
+                      onClick={() => {
+                        sfx.click();
+                        onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'project', refId: p.id } } as Omit<Command, 'id' | 'turn'>);
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
+                        <strong style={{ fontSize: 13, color: '#78c8e8' }}>◈ {p.name}</strong>
+                        <span className="ctx-sub tabular" style={{ fontSize: 11 }}>{turnsFor(p.cost)} х.</span>
+                      </div>
+                      <div className="ctx-sub" style={{ fontSize: 11 }}>{p.effectLabel}</div>
+                      <div className="ctx-sub tabular" style={{ fontSize: 10 }}>Проект · {p.cost} пр.</div>
+                    </button>
+                  ))}
                 </div>
-
-                <div className="card-item">
-                  <div style={{ fontWeight: 700 }}>Очередь ({selectedCity.queue.length}/5)</div>
-                  {selectedCity.queue.length === 0 ? (
-                    <div className="ctx-sub">
-                      {selectedCity.autoBuilding
-                        ? `Авто: ${selectedCity.autoBuilding.name} (~${selectedCity.autoBuilding.turnsLeft} ход.)`
-                        : 'Нет доступных построек — 2 пр. → 1 зол.'}
-                    </div>
-                  ) : (
-                    selectedCity.queue.map((q, idx) => (
-                      <div key={`${q.kind}:${q.refId}:${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-                        <span style={{ flex: 1 }}>
-                          {idx + 1}. {q.name} ({Math.floor(q.invested)}/{q.cost}, {q.turnsLeft} х.)
-                        </span>
-                        <button
-                          className="btn btn-xs"
-                          disabled={idx === 0}
-                          onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_up', index: idx } as Omit<Command, 'id' | 'turn'>)}
-                        >↑</button>
-                        <button
-                          className="btn btn-xs"
-                          disabled={idx === selectedCity.queue.length - 1}
-                          onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_down', index: idx } as Omit<Command, 'id' | 'turn'>)}
-                        >↓</button>
-                        <button
-                          className="btn btn-xs danger"
-                          onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'remove', index: idx } as Omit<Command, 'id' | 'turn'>)}
-                        >✕</button>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong>Каталог построек и отрядов</strong>
-                <label className="ctx-sub" style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={onlyAvailable} onChange={(e) => setOnlyAvailable(e.target.checked)} />
-                  Только доступные
-                </label>
-              </div>
-
-              <div className="grid-3">
-                {BUILDINGS.filter((b) => {
-                  if (selectedCity.buildings.includes(b.id)) return false;
-                  if (!onlyAvailable) return true;
-                  return (!b.tech || view.self.techs.includes(b.tech)) && (!b.requiresBuilding || selectedCity.buildings.includes(b.requiresBuilding));
-                }).map((b) => {
-                  const buyCost = b.cost * GOLD_BUY_MULTIPLIER;
-                  const canQueue = selectedCity.queue.length < 5;
-                  const canBuy = view.self.gold >= buyCost && (!b.tech || view.self.techs.includes(b.tech));
-                  return (
-                    <div key={b.id} className="card-item">
-                      <div style={{ fontWeight: 700, fontSize: 13 }}>{getBuildingDisplayName(b.id, nation)} · {b.cost} пр.</div>
-                      <div className="ctx-sub" style={{ fontSize: 11 }}>{b.effectLabel}</div>
-                      <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
-                        <button
-                          className="btn btn-xs"
-                          disabled={!canQueue}
-                          onClick={() => {
-                            sfx.click();
-                            onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'building', refId: b.id } } as Omit<Command, 'id' | 'turn'>);
-                          }}
-                        >
-                          В очередь
-                        </button>
-                        <button
-                          className="btn btn-xs gold"
-                          disabled={!canBuy}
-                          onClick={() => {
-                            sfx.coin();
-                            onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: 'building', refId: b.id } } as Omit<Command, 'id' | 'turn'>);
-                          }}
-                        >
-                          💰 {buyCost}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {Object.values(UNIT_TYPES).filter((u) => {
-                  if (!onlyAvailable) return true;
-                  if (u.tech && !view.self.techs.includes(u.tech)) return false;
-                  if (u.resource && (view.self.supply[u.resource]?.available ?? 0) < 1) return false;
-                  return true;
-                }).map((u) => {
-                  const buyCost = u.cost * GOLD_BUY_MULTIPLIER;
-                  const canQueue = selectedCity.queue.length < 5;
-                  const canBuy = view.self.gold >= buyCost && (!u.tech || view.self.techs.includes(u.tech));
-                  return (
-                    <div key={u.id} className="card-item">
-                      <div style={{ fontWeight: 700, fontSize: 13 }}>{u.symbol} {getUnitDisplayName(u.id, nation)} · {u.cost} пр.</div>
-                      <div className="ctx-sub" style={{ fontSize: 11 }}>
-                        {u.civilian ? 'Основать город' : `Сила ${u.ranged > 0 ? `${u.melee}/${u.ranged}` : u.melee} · Ход ${u.moves}`}
-                        {u.resource ? ` · ${RESOURCES[u.resource]?.name}` : ''}
-                      </div>
-                      <div style={{ display: 'flex', gap: 4, marginTop: 2 }}>
-                        <button
-                          className="btn btn-xs"
-                          disabled={!canQueue}
-                          onClick={() => {
-                            sfx.click();
-                            onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'unit', refId: u.id } } as Omit<Command, 'id' | 'turn'>);
-                          }}
-                        >
-                          В очередь
-                        </button>
-                        <button
-                          className="btn btn-xs gold"
-                          disabled={!canBuy}
-                          onClick={() => {
-                            sfx.coin();
-                            onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: 'unit', refId: u.id } } as Omit<Command, 'id' | 'turn'>);
-                          }}
-                        >
-                          💰 {buyCost}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {WONDERS.filter((w) => !view.wondersTaken[w.id] && (!onlyAvailable || view.self.era >= w.era)).map((w) => (
-                  <button
-                    key={w.id}
-                    className="card-item"
-                    style={{ cursor: 'pointer', textAlign: 'left', borderColor: 'var(--gold-bright)' }}
-                    disabled={selectedCity.queue.length >= 5}
-                    onClick={() => {
-                      sfx.click();
-                      onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'wonder', refId: w.id } } as Omit<Command, 'id' | 'turn'>);
-                    }}
-                  >
-                    <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--gold-bright)' }}>★ {w.name} · {w.cost}</div>
-                    <div className="ctx-sub" style={{ fontSize: 11 }}>{w.effectLabel}</div>
-                  </button>
-                ))}
-
-                {PROJECTS.filter((p) => !onlyAvailable || p.techs.every((t) => view.self.techs.includes(t))).map((p) => (
-                  <button
-                    key={p.id}
-                    className="card-item"
-                    style={{ cursor: 'pointer', textAlign: 'left', borderColor: '#78c8e8' }}
-                    disabled={selectedCity.queue.length >= 5}
-                    onClick={() => {
-                      sfx.click();
-                      onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'project', refId: p.id } } as Omit<Command, 'id' | 'turn'>);
-                    }}
-                  >
-                    <div style={{ fontWeight: 700, fontSize: 13, color: '#78c8e8' }}>◈ {p.name} · {p.cost}</div>
-                    <div className="ctx-sub" style={{ fontSize: 11 }}>{p.effectLabel}</div>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
+              </>
+            );
+          })()}
 
           {modal === 'empire' && (
             <>
@@ -820,14 +976,16 @@ export function GameModals({
                 <div className="ctx-sub">• <strong>Опыт и повышения</strong>: на 10/25/45/70 XP доступны «Штурм» (+15% атаки), «Окопы» (+15% защиты) или «Полевое лечение» (+50 HP).</div>
                 <div className="ctx-sub">• <strong>Зона контроля (ZoC)</strong>: переход между клетками рядом с врагом тратит остаток движения.</div>
                 <div className="ctx-sub">• <strong>Покупка за золото</strong>: здания и отряды в городе можно мгновенно купить за 3× их цены в производстве.</div>
+                <div className="ctx-sub">• <strong>Обстрел с города</strong>: выберите город и нажмите «🎯 Выстрел» (или ПКМ по врагу в радиусе 2).</div>
+                <div className="ctx-sub">• <strong>Жители и клетки</strong>: при выбранном городе кликните по своей клетке, чтобы закрепить или открепить жителя.</div>
               </div>
               <div className="card-item">
                 <strong>Управление и горячие клавиши</strong>
-                <div className="ctx-sub">• <strong>ЛКМ</strong> — выбрать / перетащить карту · <strong>Колесо</strong> — масштаб к курсору</div>
-                <div className="ctx-sub">• <strong>ПКМ</strong> — атаковать или пройти по многошаговому маршруту с расчётом ходов</div>
+                <div className="ctx-sub">• <strong>ЛКМ</strong> — выбрать / перетащить карту / выстрел города · <strong>Колесо</strong> — масштаб к курсору</div>
+                <div className="ctx-sub">• <strong>ПКМ</strong> — атаковать, выстрелить городом или пройти по маршруту с расчётом ходов</div>
                 <div className="ctx-sub">• <strong>Tab</strong> — следующий свободный отряд · <strong>Space</strong> — центрировать выбор</div>
-                <div className="ctx-sub">• <strong>F</strong> — укрепить · <strong>E</strong> — авторазведка · <strong>B</strong> — основать город · <strong>S</strong> — пропустить ход</div>
-                <div className="ctx-sub">• <strong>Enter</strong> — готовность (вне полей ввода) · <strong>Esc</strong> — закрыть окно / снять выбор</div>
+                <div className="ctx-sub">• <strong>F / H</strong> — укрепить / лечить · <strong>E</strong> — авторазведка · <strong>B</strong> — основать город · <strong>S</strong> — пропустить · <strong>U</strong> — улучшить</div>
+                <div className="ctx-sub">• <strong>Enter</strong> — готовность (вне полей ввода) · <strong>Esc</strong> — отменить прицел / закрыть окно / снять выбор</div>
               </div>
             </>
           )}

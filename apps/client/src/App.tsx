@@ -25,11 +25,18 @@ import {
 } from '@veka/content';
 import type { Command, Coord, PlayerView, RoomLobbyInfo, ServerWsMessage } from '@veka/protocol';
 import { sfx } from './audio/sfx';
-import { HexMapCanvas, type CameraState, type MapLayers } from './map/HexMapCanvas';
+import { HexMapCanvas, type CameraState, type MapLayers, type MapPulse } from './map/HexMapCanvas';
 import { Minimap } from './map/Minimap';
-import { axialToPixel, hexDist, previewCombatForecast, tileKey } from './map/hexMath';
+import { axialToPixel, getCityEnemiesInRange, hexDist, previewCombatForecast, tileKey } from './map/hexMath';
 import { VekaWsClient } from './network/wsClient';
 import { GameModals, type ModalId } from './ui/GameModals';
+
+interface NotifItem {
+  id: string;
+  text: string;
+  kind: string;
+  coord?: Coord;
+}
 
 const STORAGE_TOKEN = 'veka_session_token';
 const STORAGE_ROOM = 'veka_room_id';
@@ -59,6 +66,9 @@ export function App() {
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
   const [selectedCityId, setSelectedCityId] = useState<string | null>(null);
   const [hoveredTile, setHoveredTile] = useState<Coord | null>(null);
+  const [cityShotMode, setCityShotMode] = useState(false);
+  const [focusPulse, setFocusPulse] = useState<MapPulse | null>(null);
+  const [notifications, setNotifications] = useState<NotifItem[]>([]);
   const [disbandConfirmId, setDisbandConfirmId] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalId>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -71,6 +81,7 @@ export function App() {
 
   const wsRef = useRef<VekaWsClient | null>(null);
   const cmdCounterRef = useRef(1);
+  const pulseCounterRef = useRef(1);
   const centeredOnceRef = useRef(false);
   const lastTurnRef = useRef<number>(0);
   const seenFeedIdsRef = useRef<Set<string>>(new Set());
@@ -117,11 +128,26 @@ export function App() {
             }
           }
           if (msg.kind === 'PATCH' && feedSeededRef.current) {
+            const added: NotifItem[] = [];
             for (const ev of msg.view.feed) {
               if (seenFeedIdsRef.current.has(ev.id)) continue;
               const low = ev.text.toLowerCase();
               if (low.includes('руин')) sfx.ruins();
               else if (low.includes('золотой век')) sfx.goldenAge();
+              else if (low.includes('обстрелял')) sfx.cityShot();
+              else if (low.includes('куплено') || low.includes('нанят') || low.includes('построил')) sfx.build();
+              else if (low.includes('вырос') || low.includes('исследова')) sfx.notify();
+              if (ev.kind === 'combat' || ev.kind === 'city' || ev.kind === 'wonder' || ev.kind === 'victory' || ev.kind === 'diplomacy' || ev.kind === 'great_person') {
+                added.push({
+                  id: ev.id,
+                  text: ev.text,
+                  kind: ev.kind,
+                  ...(ev.coord ? { coord: ev.coord } : {}),
+                });
+              }
+            }
+            if (added.length > 0) {
+              setNotifications((prev) => [...added.reverse(), ...prev].slice(0, 4));
             }
           }
           for (const ev of msg.view.feed) seenFeedIdsRef.current.add(ev.id);
@@ -299,9 +325,10 @@ export function App() {
     return null;
   }, [view, selectedUnit, hoveredTile, tileMap]);
 
-  const jumpToCoord = useCallback((coord: Coord) => {
+  const jumpToCoord = useCallback((coord: Coord, pulseColor = '#f5d47a') => {
     const p = axialToPixel(coord[0], coord[1]);
     setCamera((c) => ({ ...c, x: p.x, y: p.y }));
+    setFocusPulse({ id: pulseCounterRef.current++, coord, color: pulseColor });
   }, []);
 
   const hoveredTileObj = useMemo(
@@ -322,9 +349,10 @@ export function App() {
     const next = free[(curIdx + 1) % free.length]!;
     setSelectedUnitId(next.id);
     setSelectedCityId(null);
+    setCityShotMode(false);
     setSelectedTile([next.q, next.r]);
     setDisbandConfirmId(null);
-    jumpToCoord([next.q, next.r]);
+    jumpToCoord([next.q, next.r], '#5ee07a');
     sfx.click();
   }, [view, selectedUnitId, jumpToCoord, showToast]);
 
@@ -334,9 +362,10 @@ export function App() {
     if (!u) return;
     setSelectedUnitId(u.id);
     setSelectedCityId(null);
+    setCityShotMode(false);
     setSelectedTile([u.q, u.r]);
     setDisbandConfirmId(null);
-    jumpToCoord([u.q, u.r]);
+    jumpToCoord([u.q, u.r], '#f5c84c');
     sfx.click();
   }, [view, jumpToCoord]);
 
@@ -350,6 +379,7 @@ export function App() {
 
       if (e.key === 'Escape') {
         if (modal) setModal(null);
+        else if (cityShotMode) setCityShotMode(false);
         else {
           setSelectedUnitId(null);
           setSelectedCityId(null);
@@ -369,10 +399,11 @@ export function App() {
         else if (selectedCity) jumpToCoord([selectedCity.q, selectedCity.r]);
         else if (view.cities[0]) jumpToCoord([view.cities[0].q, view.cities[0].r]);
       } else if (!modal && selectedUnit && selectedUnit.owner === view.mySeatId && view.phase === 'active') {
-        if (lower === 'f' && !selectedUnit.civilian) {
+        if ((lower === 'f' || lower === 'h') && !selectedUnit.civilian) {
           e.preventDefault();
           sfx.fortify();
           sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+          if (lower === 'h') showToast('Отряд укреплён для ускоренного лечения');
         } else if (lower === 'e') {
           e.preventDefault();
           sfx.click();
@@ -410,12 +441,39 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, modal, selectedUnit, selectedCity, cycleFreeUnit, sendCommand, jumpToCoord]);
+  }, [view, modal, cityShotMode, selectedUnit, selectedCity, cycleFreeUnit, sendCommand, jumpToCoord, showToast]);
+
+  const fireCityShot = useCallback(
+    (cityId: string, targetUnitId: string, targetRevision: number) => {
+      sfx.cityShot();
+      sendCommand({
+        type: 'CITY_SHOT',
+        city: cityId,
+        targetUnit: targetUnitId,
+        targetRevision,
+      } as Omit<Command, 'id' | 'turn'>);
+      setCityShotMode(false);
+    },
+    [sendCommand],
+  );
 
   const handleTileClick = (coord: Coord) => {
     if (!view) return;
     const t = tileMap.get(tileKey(coord[0], coord[1]));
     if (!t || t.state === 'hidden') return;
+
+    // Interactive city ranged attack targeting mode!
+    if (cityShotMode && selectedCity) {
+      const enemies = getCityEnemiesInRange(view, selectedCity);
+      const target = enemies.find((u) => u.q === coord[0] && u.r === coord[1]);
+      if (target) {
+        fireCityShot(selectedCity.id, target.id, target.revision);
+        return;
+      }
+      setCityShotMode(false);
+      showToast('Прицел города отменён');
+      return;
+    }
 
     const unitsHere = view.units.filter((u) => u.q === coord[0] && u.r === coord[1]);
     const myUnits = unitsHere.filter((u) => u.owner === view.mySeatId);
@@ -424,9 +482,9 @@ export function App() {
     sfx.click();
     setSelectedTile(coord);
     setDisbandConfirmId(null);
+    setCityShotMode(false);
 
     if (myUnits.length > 0) {
-      // Cycle stacked units on repeated click
       const curIdx = myUnits.findIndex((u) => u.id === selectedUnitId);
       if (curIdx >= 0 && curIdx + 1 < myUnits.length) {
         setSelectedUnitId(myUnits[curIdx + 1]!.id);
@@ -448,11 +506,25 @@ export function App() {
   };
 
   const handleTileRightClick = (coord: Coord) => {
-    if (!view || !selectedUnit || selectedUnit.owner !== view.mySeatId) return;
+    if (!view) return;
     if (view.self.ready) {
       showToast('Снимите «Готов», чтобы отдавать приказы');
       return;
     }
+
+    // Allow direct right-click city shot on enemy within range 2 when a city is selected!
+    if (selectedCity && !selectedUnit) {
+      const enemies = getCityEnemiesInRange(view, selectedCity);
+      const target = enemies.find((u) => u.q === coord[0] && u.r === coord[1]);
+      if (target && selectedCity.canShoot) {
+        fireCityShot(selectedCity.id, target.id, target.revision);
+      } else if (cityShotMode) {
+        setCityShotMode(false);
+      }
+      return;
+    }
+
+    if (!selectedUnit || selectedUnit.owner !== view.mySeatId) return;
 
     const enemyUnit = view.units.find((u) => u.q === coord[0] && u.r === coord[1] && u.owner !== view.mySeatId);
     const targetTile = tileMap.get(tileKey(coord[0], coord[1]));
@@ -464,7 +536,8 @@ export function App() {
         showToast('Сначала объявите войну в окне Дипломатии');
         return;
       }
-      sfx.attack();
+      if (selectedUnit.ranged > 0) sfx.ranged();
+      else sfx.attack();
       sendCommand({
         type: 'ATTACK',
         unit: selectedUnit.id,
@@ -477,7 +550,8 @@ export function App() {
     }
 
     if (enemyCity && !selectedUnit.civilian && hexDist([selectedUnit.q, selectedUnit.r], coord) <= Math.max(1, selectedUnit.range)) {
-      sfx.attack();
+      if (selectedUnit.ranged > 0) sfx.ranged();
+      else sfx.attack();
       sendCommand({
         type: 'ATTACK',
         unit: selectedUnit.id,
@@ -780,6 +854,8 @@ export function App() {
         selectedUnitId={selectedUnitId}
         selectedCityId={selectedCityId}
         hoveredTile={hoveredTile}
+        cityShotMode={cityShotMode}
+        focusPulse={focusPulse}
         layers={layers}
         camera={camera}
         onCameraChange={setCamera}
@@ -865,13 +941,8 @@ export function App() {
           <button className={`hud-nav-btn ${modal === 'settings' ? 'active' : ''}`} onClick={() => setModal('settings')} title="Настройки">⚙</button>
         </div>
 
-        {/* RIGHT-EDGE: Compact urgent alerts */}
+        {/* RIGHT-EDGE: Compact urgent alerts & clickable event notifications */}
         <div className="hud-alerts">
-          {!view.self.course && (
-            <button className="alert-pill" onClick={() => setModal('policy')}>
-              ⚑ Выбрать курс
-            </button>
-          )}
           {view.self.promotionsReadyCount > 0 && (
             <button className="alert-pill gold" onClick={jumpToPromotableUnit}>
               ▲ Повышение ({view.self.promotionsReadyCount})
@@ -887,6 +958,28 @@ export function App() {
               🤝 Сделок: {pendingDealsCount}
             </button>
           )}
+          {notifications.map((n) => (
+            <div key={n.id} className={`alert-pill notif ${n.kind === 'combat' ? 'danger' : n.kind === 'wonder' ? 'gold' : ''}`}>
+              <button
+                className="notif-btn"
+                title={n.coord ? 'Перейти к событию на карте' : n.text}
+                onClick={() => {
+                  sfx.click();
+                  if (n.coord) jumpToCoord(n.coord, n.kind === 'combat' ? '#ff6157' : '#f5d47a');
+                  setNotifications((cur) => cur.filter((x) => x.id !== n.id));
+                }}
+              >
+                {n.text}
+              </button>
+              <button
+                className="notif-close"
+                aria-label="Скрыть"
+                onClick={() => setNotifications((cur) => cur.filter((x) => x.id !== n.id))}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
         </div>
 
         {/* BOTTOM-LEFT: Context Panel + Combat Forecast */}
@@ -894,12 +987,25 @@ export function App() {
           {selectedUnit ? (
             <div className="hud-panel hud-context-card">
               <div className="ctx-header">
-                <div className="ctx-portrait" style={{ borderColor: NATION_BY_ID[view.seats.find((s) => s.id === selectedUnit.owner)?.nation as NationId]?.color }}>
+                <button
+                  className="ctx-portrait"
+                  style={{
+                    borderColor: NATION_BY_ID[view.seats.find((s) => s.id === selectedUnit.owner)?.nation as NationId]?.color,
+                    cursor: 'pointer',
+                  }}
+                  title="Центрировать на отряде (Space)"
+                  onClick={() => jumpToCoord([selectedUnit.q, selectedUnit.r], '#f5d47a')}
+                >
                   {UNIT_TYPES[selectedUnit.type as keyof typeof UNIT_TYPES]?.symbol ?? '⚔'}
-                </div>
+                </button>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="ctx-title" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <div className="ctx-title" style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                     <span>{selectedUnit.displayName}</span>
+                    {selectedUnit.owner === view.mySeatId && !selectedUnit.fortified && !selectedUnit.autoExplore && (
+                      selectedUnit.moves > 0 && !selectedUnit.skipped
+                        ? <span className="status-badge ready">● Готов</span>
+                        : <span className="status-badge muted">Походил</span>
+                    )}
                     {selectedUnit.fortified && (
                       <span className="status-badge">
                         ⛨ +{selectedUnit.fortifiedTurns >= 2 ? 40 : 20}%
@@ -975,6 +1081,19 @@ export function App() {
                       }}
                     >
                       ⚑ Основать [B]
+                    </button>
+                  )}
+                  {!selectedUnit.civilian && selectedUnit.hp < 100 && (
+                    <button
+                      className="btn btn-xs primary"
+                      title="Укрепить для ускоренного лечения (+15 HP на своей земле, H)"
+                      onClick={() => {
+                        sfx.fortify();
+                        sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+                        showToast('Отряд укреплён для лечения');
+                      }}
+                    >
+                      ✚ Лечить [H]
                     </button>
                   )}
                   {!selectedUnit.civilian && (
@@ -1060,66 +1179,77 @@ export function App() {
                 </div>
               )}
             </div>
-          ) : selectedCity ? (
-            <div className="hud-panel hud-context-card">
-              <div className="ctx-header">
-                <div className="ctx-portrait">🏛</div>
-                <div style={{ flex: 1 }}>
-                  <div className="ctx-title">{selectedCity.originalCapitalOf ? '★ ' : ''}{selectedCity.name} ({selectedCity.population})</div>
-                  <div className="ctx-sub tabular">
-                    Еда {selectedCity.netFood >= 0 ? '+' : ''}{selectedCity.netFood} · Пр. +{selectedCity.netProduction} · HP {selectedCity.hp}/{selectedCity.maxHp}
-                  </div>
-                  <div className="ctx-sub">
-                    {selectedCity.queue[0]
-                      ? `Строится: ${selectedCity.queue[0].name} (${selectedCity.queue[0].turnsLeft} х.)`
-                      : selectedCity.autoBuilding
-                        ? `Авто: ${selectedCity.autoBuilding.name} (${selectedCity.autoBuilding.turnsLeft} х.)`
-                        : 'Очередь свободна'}
+          ) : selectedCity ? (() => {
+            const enemiesInRange = getCityEnemiesInRange(view, selectedCity);
+            return (
+              <div className="hud-panel hud-context-card">
+                <div className="ctx-header">
+                  <button
+                    className="ctx-portrait"
+                    style={{ cursor: 'pointer' }}
+                    title="Центрировать на городе (Space)"
+                    onClick={() => jumpToCoord([selectedCity.q, selectedCity.r], '#f5d47a')}
+                  >
+                    🏛
+                  </button>
+                  <div style={{ flex: 1 }}>
+                    <div className="ctx-title">
+                      {selectedCity.originalCapitalOf ? '★ ' : ''}{selectedCity.name} ({selectedCity.population})
+                    </div>
+                    <div className="ctx-sub tabular">
+                      Еда {selectedCity.netFood >= 0 ? '+' : ''}{selectedCity.netFood} · Пр. +{selectedCity.netProduction} · HP {selectedCity.hp}/{selectedCity.maxHp} · ⚔ {selectedCity.strength}
+                    </div>
+                    <div className="ctx-sub">
+                      {cityShotMode
+                        ? '🎯 Кликните по вражескому отряду в радиусе 2 (Esc — отмена)'
+                        : selectedCity.queue[0]
+                          ? `⚒ ${selectedCity.queue[0].name} (${selectedCity.queue[0].turnsLeft} х.)`
+                          : selectedCity.autoBuilding
+                            ? `⚙ Авто: ${selectedCity.autoBuilding.name} (${selectedCity.autoBuilding.turnsLeft} х.)`
+                            : 'Очередь свободна'}
+                    </div>
                   </div>
                 </div>
-              </div>
-              <div className="ctx-actions">
-                <button className="btn btn-xs gold" onClick={() => setModal('city')}>Постройки / Купить</button>
-                <select
-                  className="select"
-                  style={{ fontSize: 12, padding: '2px 6px' }}
-                  value={selectedCity.profile}
-                  onChange={(e) =>
-                    sendCommand({ type: 'PROFILE', city: selectedCity.id, profile: e.target.value as CityProfileId } as Omit<Command, 'id' | 'turn'>)
-                  }
-                >
-                  {CITY_PROFILES.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-                {selectedCity.canShoot && (
-                  <button
-                    className="btn btn-xs danger"
-                    onClick={() => {
-                      const target = view.units.find((u) => {
-                        if (u.owner === view.mySeatId) return false;
-                        const s = view.seats.find((x) => x.id === u.owner);
-                        return s?.relation === 'war' && hexDist([selectedCity.q, selectedCity.r], [u.q, u.r]) <= 2;
-                      });
-                      if (!target) {
-                        showToast('Нет врага в радиусе 2');
-                        return;
-                      }
-                      sfx.attack();
-                      sendCommand({
-                        type: 'CITY_SHOT',
-                        city: selectedCity.id,
-                        targetUnit: target.id,
-                        targetRevision: target.revision,
-                      } as Omit<Command, 'id' | 'turn'>);
-                    }}
+                <div className="ctx-actions">
+                  <button className="btn btn-xs gold" onClick={() => setModal('city')}>⚒ Постройки / Купить</button>
+                  <select
+                    className="select"
+                    style={{ fontSize: 12, padding: '2px 6px' }}
+                    value={selectedCity.profile}
+                    onChange={(e) =>
+                      sendCommand({ type: 'PROFILE', city: selectedCity.id, profile: e.target.value as CityProfileId } as Omit<Command, 'id' | 'turn'>)
+                    }
                   >
-                    Выстрел
-                  </button>
-                )}
+                    {CITY_PROFILES.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                  {selectedCity.canShoot ? (
+                    enemiesInRange.length > 0 ? (
+                      <button
+                        className={`btn btn-xs danger ${cityShotMode ? 'pulsing' : ''}`}
+                        title="Выберите цель в радиусе 2 на карте (или ПКМ по врагу)"
+                        onClick={() => {
+                          sfx.click();
+                          setCityShotMode((m) => !m);
+                        }}
+                      >
+                        {cityShotMode ? '✕ Отмена прицела' : `🎯 Выстрел (${enemiesInRange.length})`}
+                      </button>
+                    ) : (
+                      <button className="btn btn-xs" disabled title="Врагов в радиусе 2 нет">
+                        🎯 Нет цели
+                      </button>
+                    )
+                  ) : (
+                    <button className="btn btn-xs" disabled title="Город уже стрелял в этот ход (или пауза 5 с)">
+                      🎯 Перезарядка
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ) : selectedTileObj && selectedTileObj.terrain ? (
+            );
+          })() : selectedTileObj && selectedTileObj.terrain ? (
             <div className="hud-panel hud-context-card">
               <div>
                 <div className="ctx-title">
@@ -1137,8 +1267,23 @@ export function App() {
                 </div>
               </div>
               <div className="ctx-actions">
-                {selectedTileObj.ownerSeat === view.mySeatId && (
+                {selectedTileObj.ownerSeat === view.mySeatId && selectedTileObj.ownerCity && (
                   <>
+                    <button
+                      className={`btn btn-xs ${selectedTileObj.lockedByCity ? 'gold' : ''}`}
+                      title="Закрепить жителя города на этой клетке"
+                      onClick={() => {
+                        sfx.click();
+                        sendCommand({
+                          type: 'ASSIGN',
+                          city: selectedTileObj.ownerCity!,
+                          to: [selectedTileObj.q, selectedTileObj.r],
+                          locked: !selectedTileObj.lockedByCity,
+                        } as Omit<Command, 'id' | 'turn'>);
+                      }}
+                    >
+                      {selectedTileObj.lockedByCity ? '🔓 Открепить жителя' : '🔒 Закрепить жителя'}
+                    </button>
                     {!selectedTileObj.improvement && TERRAINS[selectedTileObj.terrain as TerrainId]?.improvement && (
                       <button
                         className="btn btn-xs gold"

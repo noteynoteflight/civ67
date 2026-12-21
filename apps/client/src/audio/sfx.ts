@@ -56,6 +56,25 @@ class SoundEngine {
     this.tone(880, 220, 0.09, 'square', 0.04, 0.02);
   }
 
+  ranged(): void {
+    this.tone(720, 260, 0.12, 'triangle', 0.055);
+    this.tone(180, 90, 0.11, 'sine', 0.05, 0.09);
+  }
+
+  cityShot(): void {
+    this.tone(140, 48, 0.24, 'sawtooth', 0.085);
+    this.tone(360, 90, 0.16, 'triangle', 0.05, 0.02);
+  }
+
+  build(): void {
+    this.tone(392, 392, 0.11, 'triangle', 0.06, 0);
+    this.tone(523.25, 523.25, 0.16, 'triangle', 0.065, 0.08);
+  }
+
+  notify(): void {
+    this.tone(660, 880, 0.08, 'sine', 0.035);
+  }
+
   coin(): void {
     this.tone(880, 880, 0.07, 'sine', 0.055);
     this.tone(1320, 1320, 0.12, 'sine', 0.055, 0.055);
