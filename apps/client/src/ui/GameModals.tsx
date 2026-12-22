@@ -11,17 +11,31 @@ import { Icon, NationCrest } from './Icons';
 
 export type ModalId = null | 'tech' | 'policy' | 'empire' | 'army' | 'diplomacy' | 'victory' | 'chat' | 'settings' | 'help';
 
-const TITLES: Record<Exclude<ModalId, null>, { label: string; icon: string }> = {
-  tech: { label: 'Технологии', icon: 'science' },
-  policy: { label: 'Культура и курс', icon: 'culture' },
-  empire: { label: 'Держава и города', icon: 'city' },
-  army: { label: 'Войска', icon: 'army' },
-  diplomacy: { label: 'Дипломатия', icon: 'deal' },
-  victory: { label: 'Путь к победе', icon: 'trophy' },
-  chat: { label: 'Чат', icon: 'chat' },
-  settings: { label: 'Меню', icon: 'settings' },
-  help: { label: 'Справка', icon: 'scroll' },
+const TITLES: Record<Exclude<ModalId, null>, string> = {
+  tech: 'Технологии',
+  policy: 'Культура и курс',
+  empire: 'Держава и города',
+  army: 'Войска',
+  diplomacy: 'Дипломатия',
+  victory: 'Путь к победе',
+  chat: 'Чат',
+  settings: 'Меню',
+  help: 'Справка',
 };
+
+/** Окна собраны в разделы: вверху экрана один вход, внутри вкладки. */
+const GROUPS = {
+  realm: ['empire', 'army', 'tech', 'policy', 'victory'],
+  world: ['diplomacy', 'chat'],
+  menu: ['settings', 'help'],
+} as const satisfies Record<string, readonly Exclude<ModalId, null>[]>;
+const TAB_LABELS: Record<Exclude<ModalId, null>, string> = {
+  empire: 'Города', army: 'Войска', tech: 'Наука', policy: 'Культура', victory: 'Победа', diplomacy: 'Дипломатия', chat: 'Чат', settings: 'Настройки', help: 'Справка',
+};
+export type ModalGroup = keyof typeof GROUPS;
+export function groupOf(modal: Exclude<ModalId, null>): ModalGroup {
+  return (Object.keys(GROUPS) as ModalGroup[]).find((g) => (GROUPS[g] as readonly string[]).includes(modal))!;
+}
 
 const POLICY_ICONS: Record<PolicyBranchId, string> = {
   enlightenment: 'science', art: 'culture', citizenship: 'citizen', warfare: 'war', exchange: 'gold',
@@ -35,13 +49,14 @@ interface Props {
   onToggleSound: (v: boolean) => void;
   onHudScale: (v: number) => void;
   onClose: () => void;
+  onTab: (modal: Exclude<ModalId, null>) => void;
   onSend: (cmd: CommandInput) => void;
   onSelectUnit: (unitId: string) => void;
   onSelectCity: (cityId: string) => void;
   onLeaveRoom: () => void;
 }
 
-export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound, onHudScale, onClose, onSend, onSelectUnit, onSelectCity, onLeaveRoom }: Props) {
+export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound, onHudScale, onClose, onTab, onSend, onSelectUnit, onSelectCity, onLeaveRoom }: Props) {
   const [chatText, setChatText] = useState('');
   const [chatChannel, setChatChannel] = useState<'global' | 'private'>('global');
   const [chatTarget, setChatTarget] = useState<string>('');
@@ -59,10 +74,13 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className={`modal-box ${modal === 'settings' || modal === 'chat' ? 'narrow' : modal === 'tech' ? 'wide' : ''}`} role="dialog" aria-label={TITLES[modal].label} onClick={(e) => e.stopPropagation()}>
+      <div className={`modal-box ${groupOf(modal)}`} role="dialog" aria-label={TITLES[modal]} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2><GameIcon name={TITLES[modal].icon} size={26} color="var(--gold-bright)" />{TITLES[modal].label}</h2>
-          <button className="panel-close" onClick={onClose} aria-label="Закрыть">×</button>
+          <h2>{TITLES[modal]}</h2>
+          <div className="seg" role="tablist">
+            {GROUPS[groupOf(modal)].map((id) => <button key={id} role="tab" aria-selected={modal === id} className={modal === id ? 'active' : ''} onClick={() => { sfx.click(); onTab(id); }}>{TAB_LABELS[id]}</button>)}
+          </div>
+          <button className="panel-close" onClick={onClose} aria-label="Закрыть"><Icon name="close" size={18} strokeWidth={2.4} /></button>
         </div>
         <div className="modal-body">
           {locked && view.self.ready && <p className="warn-text">Ход завершён. Чтобы что-то изменить, сначала отмените готовность.</p>}
@@ -161,14 +179,14 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   {nationDef && <NationCrest nation={nation} color={nationDef.color} size={28} />}
                   <div>
-                    <div className="serif" style={{ fontSize: 20, fontWeight: 700, color: 'var(--gold-bright)' }}>
+                    <div style={{ fontSize: 19, fontWeight: 700 }}>
                       {nationDef?.traitName}
                     </div>
                     <div className="ctx-sub">{nationDef?.traitDescription}</div>
                   </div>
                 </div>
                 <div className="ctx-sub tabular">
-                  Счастье: <strong style={{ color: 'var(--text-main)' }}>{view.self.happiness}</strong> (база {view.self.happinessBreakdown.base} + роскошь {view.self.happinessBreakdown.luxuries} + здания {view.self.happinessBreakdown.buildings} + черты {view.self.happinessBreakdown.traits} − нас. {view.self.happinessBreakdown.populationPenalty} − захват {view.self.happinessBreakdown.occupationPenalty})
+                  Счастье: <strong style={{ color: 'var(--ink)' }}>{view.self.happiness}</strong> (база {view.self.happinessBreakdown.base} + роскошь {view.self.happinessBreakdown.luxuries} + здания {view.self.happinessBreakdown.buildings} + черты {view.self.happinessBreakdown.traits} − нас. {view.self.happinessBreakdown.populationPenalty} − захват {view.self.happinessBreakdown.occupationPenalty})
                 </div>
                 <div className="ctx-stat-row tabular">
                   <span>Снабжение:</span>
@@ -176,7 +194,7 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
                     const s = view.self.supply[r];
                     return (
                       <span key={r}>
-                        {RESOURCES[r].name}: <strong style={{ color: 'var(--text-main)' }}>{s?.available ?? 0}</strong>/{s?.total ?? 0}
+                        {RESOURCES[r].name}: <strong style={{ color: 'var(--ink)' }}>{s?.available ?? 0}</strong>/{s?.total ?? 0}
                       </span>
                     );
                   })}
@@ -288,40 +306,39 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
                       <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
                         <span
                           style={{
-                            width: 36,
-                            height: 36,
+                            width: 44,
+                            height: 44,
                             borderRadius: '50%',
-                            background: n?.color ?? '#c4a262',
-                            border: `2px solid ${n?.secondaryColor ?? '#f2e8d4'}`,
+                            background: n?.color ?? '#4f5f59',
                             display: 'inline-flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             flexShrink: 0,
                           }}
                         >
-                          <NationCrest nation={s.nation as NationId} color="#faf4e6" size={20} />
+                          <NationCrest nation={s.nation as NationId} color="#fff" size={26} />
                         </span>
                         <div>
-                          <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <div style={{ fontWeight: 700, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <span>{n?.name ?? s.nation} <span className="ctx-sub" style={{ fontWeight: 400 }}>({s.displayName})</span></span>
                             {!s.alive ? (
                               <span className="status-badge muted">Выбыл</span>
                             ) : !s.met ? (
                               <span className="status-badge muted">Не встречен</span>
                             ) : s.relation === 'war' ? (
-                              <span className="status-badge" style={{ borderColor: 'var(--danger)', color: 'var(--danger-bright)' }}>
+                              <span className="status-badge war">
                                 <Icon name="war" size={11} /> Война
                               </span>
                             ) : (
                               <span className="status-badge ready">Мир</span>
                             )}
                           </div>
-                          <div className="ctx-sub tabular" style={{ fontSize: 13.5 }}>
+                          <div className="ctx-sub tabular">
                             Городов: {s.cityCount} · Очки: {s.score} · {s.controller === 'bot' ? 'Бот' : s.connected ? 'В сети' : 'Не в сети'}
                           </div>
                           {n && (
-                            <div className="ctx-sub" style={{ fontSize: 13.5, color: 'var(--gold-bright)', marginTop: 2 }}>
-                              <strong>{n.traitName}:</strong> <span style={{ color: 'var(--text-muted)' }}>{n.traitDescription}</span>
+                            <div className="ctx-sub" style={{ marginTop: 2 }}>
+                              <strong>{n.traitName}:</strong> {n.traitDescription}
                             </div>
                           )}
                         </div>
@@ -425,10 +442,10 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
               <p className="modal-lead"><span>Побеждает тот, кто первым выполнит одно из условий и удержит его.</span></p>
               <div className="victory-cards">
                 {[
-                  { icon: 'science', color: '#6cc7f2', name: 'Наука', how: 'Постройте космодром и три модуля корабля', now: `Модули: ${view.self.modulesDone.length} из 3${view.self.spaceportCityId ? '' : ', космодрома нет'}` },
-                  { icon: 'culture', color: '#cb9cf0', name: 'Культура', how: 'Завершите две ветки черт и постройте Всемирную выставку', now: `Ветки: ${me?.branchesDone ?? 0} из 2${view.self.worldFairCityId ? ', выставка есть' : ''}` },
-                  { icon: 'war', color: '#ff8d7a', name: 'Завоевание', how: 'Захватите и держите больше половины исходных столиц', now: `Столицы: ${me?.capitalsHeld ?? 0} из ${Math.floor(view.seats.length / 2) + 1}` },
-                  { icon: 'trophy', color: '#ffd257', name: 'Очки', how: `Будьте первым по очкам на ходу ${view.maxTurns}`, now: `Вы на ${view.seats.filter((s) => s.score > (me?.score ?? 0)).length + 1} месте из ${view.seats.length}` },
+                  { icon: 'science', color: 'var(--sci)', name: 'Наука', how: 'Постройте космодром и три модуля корабля', now: `Модули: ${view.self.modulesDone.length} из 3${view.self.spaceportCityId ? '' : ', космодрома нет'}` },
+                  { icon: 'culture', color: 'var(--cul)', name: 'Культура', how: 'Завершите две ветки черт и постройте Всемирную выставку', now: `Ветки: ${me?.branchesDone ?? 0} из 2${view.self.worldFairCityId ? ', выставка есть' : ''}` },
+                  { icon: 'war', color: 'var(--red)', name: 'Завоевание', how: 'Захватите и держите больше половины исходных столиц', now: `Столицы: ${me?.capitalsHeld ?? 0} из ${Math.floor(view.seats.length / 2) + 1}` },
+                  { icon: 'trophy', color: 'var(--gold)', name: 'Очки', how: `Будьте первым по очкам на ходу ${view.maxTurns}`, now: `Вы на ${view.seats.filter((s) => s.score > (me?.score ?? 0)).length + 1} месте из ${view.seats.length}` },
                 ].map((v) => (
                   <section key={v.name} className="victory-card">
                     <GameIcon name={v.icon} size={40} color={v.color} /><b>{v.name}</b><p>{v.how}</p><strong>{v.now}</strong>
@@ -458,9 +475,9 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
                     {WONDERS.map((w) => {
                       const taken = view.wondersTaken[w.id];
                       return (
-                        <div key={w.id} className="ruled-row" style={{ flexDirection: 'row', justifyContent: 'space-between', fontSize: 13.5 }}>
+                        <div key={w.id} className="ruled-row" style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                            <Icon name="wonder" size={13} style={{ color: 'var(--gold-bright)' }} />
+                            <Icon name="wonder" size={13} style={{ color: 'var(--gold)' }} />
                             {w.name}
                           </span>
                           <span className="ctx-sub">{taken ? taken.cityName : 'свободно'}</span>
@@ -475,7 +492,7 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
                     {Object.values(GREAT_PEOPLE).map((gp) => {
                       const taken = view.greatPeopleTaken[gp.id];
                       return (
-                        <div key={gp.id} className="ruled-row" style={{ flexDirection: 'row', justifyContent: 'space-between', fontSize: 13.5 }}>
+                        <div key={gp.id} className="ruled-row" style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                           <span>{gp.name} <span className="ctx-sub">({gp.condition})</span></span>
                           <span className="ctx-sub">{taken ? NATION_BY_ID[taken.nation as NationId]?.name : 'свободен'}</span>
                         </div>
@@ -488,7 +505,7 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
               <div className="ruled-section">
                 <div className="section-heading">
                   <span>Открытые чудеса природы</span>
-                  <span className="ctx-sub tabular" style={{ fontFamily: 'var(--font-sans)', fontSize: 13 }}>
+                  <span className="ctx-sub tabular" style={{ fontWeight: 400 }}>
                     {(view.self.discoveredWonders ?? []).length}/{NATURAL_WONDERS.length}
                   </span>
                 </div>
@@ -496,9 +513,9 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
                   {NATURAL_WONDERS.map((nw) => {
                     const found = (view.self.discoveredWonders ?? []).includes(nw.id);
                     return (
-                      <div key={nw.id} className="ruled-row" style={{ flexDirection: 'row', justifyContent: 'space-between', fontSize: 13.5, opacity: found ? 1 : 0.55 }}>
+                      <div key={nw.id} className="ruled-row" style={{ flexDirection: 'row', justifyContent: 'space-between', opacity: found ? 1 : 0.55 }}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          <Icon name="landmark" size={14} style={{ color: found ? nw.color : 'var(--text-faint)' }} />
+                          <Icon name="landmark" size={14} style={{ color: found ? nw.color : 'var(--ink-2)' }} />
                           <span>{found ? nw.name : 'Не открыто'}</span>
                         </span>
                         <span className="ctx-sub tabular">
@@ -518,7 +535,7 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
               <div className="chat-log">
                 {view.chat.length === 0 && <p className="muted">Сообщений пока нет.</p>}
                 {view.chat.map((m) => (
-                  <div key={m.id} style={{ fontSize: 13.5 }}>
+                  <div key={m.id} >
                     <strong>{seatMap.get(m.fromSeat)?.displayName ?? m.fromSeat}</strong>
                     {m.channel === 'private' ? ' (лично)' : ''}: {m.text}
                   </div>
@@ -598,7 +615,7 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
                 </button>
               </div>
               {view.hostSeatId === view.mySeatId && (
-                <div className="ruled-section" style={{ borderTop: '1px solid var(--brass-line)', paddingTop: 10 }}>
+                <div className="ruled-section" >
                   <div className="section-heading"><span>Секунд на ход (со следующего хода)</span></div>
                   <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                     <label className="ctx-sub tabular">1–{Math.ceil(view.maxTurns / 2)}: <input className="input" style={{ width: 64 }} type="number" min={15} max={300} value={firstHalf} onChange={(e) => setFirstHalf(Number(e.target.value))} /></label>
@@ -625,7 +642,7 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
                 <ol>
                   <li><b>Жмите большую кнопку справа внизу.</b> Она сама ведёт по делам хода: исследование, постройка, отряды. Когда всё сделано, завершает ход.</li>
                   <li><b>Отряды.</b> Выберите отряд, затем ПКМ по клетке: он пойдёт или атакует. Дальний путь продолжится сам на следующих ходах.</li>
-                  <li><b>Города.</b> Нажмите на город: слева откроется список построек. Клетки вокруг города улучшаются за золото, доход растёт сразу.</li>
+                  <li><b>Города.</b> Нажмите на город: справа откроется список построек. Клетки вокруг города улучшаются за золото, доход растёт сразу.</li>
                   <li><b>Новые города.</b> Постройте поселенцев и выберите их: хорошие места отмечены на карте зелёным. До соседнего города нужно 4 клетки.</li>
                   <li><b>Победа.</b> Космос, культура, захват столиц или больше всех очков на последнем ходу.</li>
                 </ol>
@@ -639,8 +656,8 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
                   <li><i className="res-dot lux" />Светлый круг: роскошь, +4 счастья</li>
                   <li><i className="res-dot str" />Тёмный знак: железо, лошади, нефть для отрядов</li>
                   <li><i className="res-dot on" />Зелёная точка: ресурс подключён</li>
-                  <li><GameIcon name="ruins" size={20} color="#ffe4a8" />Руины: награда первому, кто зайдёт</li>
-                  <li><GameIcon name="found" size={20} color="#fff" />Цветная кайма: граница державы</li>
+                  <li><GameIcon name="ruins" size={20} color="var(--gold)" />Руины: награда первому, кто зайдёт</li>
+                  <li><GameIcon name="found" size={20} color="var(--red)" />Цветная кайма: граница державы</li>
                 </ul>
               </section>
               <section>
@@ -660,7 +677,7 @@ export function GameModals({ modal, view, soundEnabled, hudScale, onToggleSound,
                   {([['Enter', 'главная кнопка'], ['Shift+Enter', 'завершить ход сразу'], ['ПКМ', 'идти или атаковать'], ['M', 'выбрать, куда идти'], ['Tab', 'следующий отряд'], ['Пробел', 'пропустить ход отряда'], ['F', 'укрепить или усыпить'], ['E', 'авторазведка'], ['B', 'основать город'], ['U', 'перевооружить'], ['WASD, стрелки', 'двигать карту'], ['Колесо', 'масштаб'], ['C', 'к выбранному отряду'], ['G', 'открыть столицу'], ['T', 'технологии'], ['Y', 'доходы клеток'], ['L', 'летопись'], ['Esc', 'отмена или закрыть']] as const).map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}
                 </dl>
               </section>
-              <p className="muted credits">Значки: game-icons.net, авторы Lorc, Delapouite и другие, лицензия CC BY 3.0.</p>
+              <p className="muted credits">Значки: game-icons.net, авторы Lorc, Delapouite и другие, лицензия CC BY 3.0. Шрифт Onest, лицензия SIL OFL 1.1.</p>
             </div>
           )}
         </div>

@@ -31,51 +31,59 @@ export function MapHover({ view, tile, forecast, shotDamage, enabled }: {
   if (forecast) return <Forecast f={forecast} pos={pos.onMap ? pos : null} viewport={viewport} />;
   if (!enabled || !tile || tile.state === 'hidden' || !pos.onMap || pos.buttons) return null;
   if (shotDamage !== null) {
-    return <div className="panel tile-tip" style={{ left: pos.x + 18, top: pos.y + 18 }}><p className="tip-strong"><GameIcon name="target" size={16} color="#ff9b8c" /> Урон около {shotDamage}</p><p className="muted">Нажмите, чтобы выстрелить</p></div>;
+    return <div className="panel tile-tip" style={{ left: pos.x + 18, top: pos.y + 18 }}><p className="tip-strong"><GameIcon name="target" size={16} color="var(--red)" /> Урон около {shotDamage}</p><p className="muted">Нажмите, чтобы выстрелить</p></div>;
   }
   if (!ready) return null;
   return <TileTooltip view={view} tile={tile} x={pos.x + 18} y={pos.y + 18} viewport={viewport} />;
 }
 
-function Forecast({ f, pos, viewport }: { f: CombatForecast; pos: { x: number; y: number } | null; viewport: { w: number; h: number } }) {
+/** Прогноз боя. У курсора это подсказка, после касания — карточка с кнопками. */
+export function Forecast({ f, pos, viewport, onAttack, onCancel }: {
+  f: CombatForecast; pos?: { x: number; y: number } | null; viewport?: { w: number; h: number }; onAttack?: () => void; onCancel?: () => void;
+}) {
   const verdict =
-    f.defenderHpAfter <= 0 ? ['Победа: враг погибнет', 'good']
-    : f.attackerHpAfter <= 0 ? ['Поражение: ваш отряд погибнет', 'bad']
+    f.defenderHpAfter <= 0 ? ['Победа', 'good']
+    : f.attackerHpAfter <= 0 ? ['Поражение', 'bad']
     : f.attackerDamage >= f.defenderDamage * 1.4 ? ['Бой в вашу пользу', 'good']
     : f.attackerDamage >= f.defenderDamage * 0.8 ? ['Силы равны', 'even']
     : ['Бой не в вашу пользу', 'bad'];
   const notes = [
     f.terrainBonusPct > 0 && `${f.terrainLabel}: защита +${f.terrainBonusPct}%`,
-    f.riverPenalty && 'атака через реку: защита +20%',
-    f.garrisonBonus && 'гарнизон: защита +20%',
-    f.fortifyBonusPct > 0 && `враг укреплён: +${f.fortifyBonusPct}%`,
-    f.flankingBonusPct > 0 && `ваши рядом: атака +${f.flankingBonusPct}%`,
-    f.siegeBonus && 'осада: урон по городу ×2',
+    f.riverPenalty && 'Атака через реку: защита +20%',
+    f.garrisonBonus && 'Гарнизон: защита +20%',
+    f.fortifyBonusPct > 0 && `Враг укреплён: +${f.fortifyBonusPct}%`,
+    f.flankingBonusPct > 0 && `Ваши рядом: атака +${f.flankingBonusPct}%`,
+    f.siegeBonus && 'Осада: урон по городу ×2',
   ].filter(Boolean);
   const far = f.reason === 'Вне дальности';
-  const style = pos
+  const style = pos && viewport
     ? {
         left: Math.max(8, Math.min(pos.x + 20, viewport.w - 330)),
         ...(pos.y + 230 > viewport.h ? { bottom: viewport.h - pos.y + 16 } : { top: pos.y + 20 }),
       }
-    : { left: '50%', top: 130, transform: 'translateX(-50%)' };
+    : onAttack ? undefined : { left: '50%', top: 130, transform: 'translateX(-50%)' };
   const side = (name: string, dmg: number, after: number) => (
     <div className="fc-side">
-      <b>{name}</b>
-      <span className="bar hp"><span style={{ width: `${Math.max(0, Math.min(100, after))}%` }} /></span>
-      <span>−{dmg}{after <= 0 ? ', погибнет' : ''}</span>
+      <span className="fc-name"><b>{name}</b><em>−{dmg}</em></span>
+      <span className="bar hp left"><span style={{ width: `${Math.max(0, Math.min(100, after))}%` }} /></span>
+      <small>{after <= 0 ? 'погибнет' : `останется ${after}`}</small>
     </div>
   );
   return (
-    <div className="panel forecast" style={style}>
+    <div className={`panel forecast ${onAttack ? 'touch' : ''}`} style={style}>
       <p className={`fc-verdict ${verdict[1]}`}>{verdict[0]}</p>
       <div className="fc-sides">
         {side(f.attackerName, f.defenderDamage, f.attackerHpAfter)}
-        <GameIcon name={f.ranged ? 'arrow' : 'war'} size={24} color="#ffd0a0" />
         {side(f.targetName, f.attackerDamage, f.defenderHpAfter)}
       </div>
-      {notes.length > 0 && <p className="muted">{notes.join(' · ')}</p>}
-      <p className={f.canAttack || far ? 'fc-hint' : 'warn-text'}>{f.canAttack ? (pos ? 'ПКМ: атаковать' : 'Нажмите ещё раз, чтобы атаковать') : far ? 'Далеко. ПКМ: подойти' : f.reason}</p>
+      {notes.length > 0 && <p className="muted">{notes.join('. ')}</p>}
+      {onAttack ? (
+        <div className="fc-actions">
+          <button className="btn" onClick={onCancel}>Отмена</button>
+          <button className="btn accent" onClick={onAttack}>{f.canAttack ? 'Атаковать' : far ? 'Подойти' : f.reason === 'Нужна война' ? 'Объявить войну' : 'Атаковать'}</button>
+        </div>
+      ) : null}
+      {(!onAttack || (!f.canAttack && !far)) && <p className={f.canAttack || far ? 'fc-hint' : 'warn-text'}>{f.canAttack ? 'ПКМ: атаковать' : far ? 'Далеко. ПКМ: подойти' : f.reason}</p>}
     </div>
   );
 }

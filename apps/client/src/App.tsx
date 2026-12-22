@@ -17,12 +17,12 @@ import { CustomLobbyScreen, EntryFolioScreen } from './ui/EntryAndLobby';
 import { GameModals, type ModalId } from './ui/GameModals';
 import { Advisor } from './ui/hud/Advisor';
 import { CityPanel } from './ui/hud/CityPanel';
-import { HudTips, MapHover } from './ui/hud/MapHover';
+import { Forecast, HudTips, MapHover } from './ui/hud/MapHover';
 import { Journal, NoticeStack, feedLook, isImportant, type Notice } from './ui/hud/Notices';
 import { Celebration, DefeatDialog, ResultDialog, WarDialog, VICTORY_LABELS, type CelebrationItem } from './ui/hud/Overlays';
 import { ForeignCityPanel, TilePanel } from './ui/hud/TilePanel';
 import { TopHud } from './ui/hud/TopHud';
-import { TurnDock, type PrimaryAction } from './ui/hud/TurnDock';
+import { TurnDock, type PrimaryAction, type Todo } from './ui/hud/TurnDock';
 import { UnitPanel, type UnitActions } from './ui/hud/UnitPanel';
 
 const STORAGE_TOKEN = 'veka_session_token';
@@ -208,7 +208,7 @@ export function App() {
         return {
           zoom: c.zoom,
           x: axis(c.x, bounds.minX, bounds.maxX, viewport.w / 2 / c.zoom, 460, 420),
-          y: axis(c.y, bounds.minY, bounds.maxY, viewport.h / 2 / c.zoom, 200, 260),
+          y: axis(c.y, bounds.minY, bounds.maxY, viewport.h / 2 / c.zoom, 200, viewport.w < 820 ? viewport.h * 0.7 : 260),
         };
       }),
     [bounds, viewport],
@@ -475,9 +475,9 @@ export function App() {
     setCityShotMode(false);
     setTouchTarget(null);
     setModal(null);
-    // Панель города занимает левый край, поэтому город ставим правее центра
+    // Панель города занимает правый край, поэтому город ставим левее центра
     const p = axialToPixel(c.q, c.r);
-    setCamera((cam) => ({ ...cam, x: p.x - (lift ? 0 : Math.min(200, viewport.w * 0.13)) / cam.zoom, y: p.y + (lift * 2.3) / cam.zoom }));
+    setCamera((cam) => ({ ...cam, x: p.x + (lift ? 0 : Math.min(230, viewport.w * 0.16)) / cam.zoom, y: p.y + (lift * 2.3) / cam.zoom }));
   }, [setCamera, viewport.w, lift]);
   const deselect = useCallback(() => {
     setSelectedUnitId(null);
@@ -725,10 +725,32 @@ export function App() {
     setModal(null);
   };
 
+  /** Все незавершённые дела по порядку важности. Первое уходит на главную кнопку, остальные стоят кружками над ней. */
+  const todos = ((): PrimaryAction[] => {
+    if (!view || view.phase === 'ended' || view.paused || !view.self.alive || view.self.ready) return [];
+    const list: PrimaryAction[] = [];
+    const todo = (id: string, label: string, hint: string, icon: string, run: () => void) => list.push({ id, label, hint, icon, tone: 'todo', run: () => { sfx.click(); run(); } });
+    if (!view.self.course) todo('course', 'Выбрать курс', 'Бесплатный бонус на всю партию', 'scroll', () => openModal('policy'));
+    if (!view.self.currentTech && view.self.techs.length < TECHS.length) todo('tech', 'Выбрать исследование', 'Сейчас наука простаивает', 'science', () => openModal('tech'));
+    const shooter = view.cities.find((c) => c.canShoot && !asked.has(`shot:${c.id}`) && getCityEnemiesInRange(view, c).length > 0);
+    if (shooter) todo('shot', 'Обстрелять врага', `Город ${shooter.name}`, 'target', () => { markAsked(`shot:${shooter.id}`); openCity(shooter); setCityShotMode(true); });
+    const promo = view.units.find((u) => u.owner === view.mySeatId && u.promotionsReady > 0 && !asked.has(`promo:${u.id}`));
+    if (promo) todo('promo', 'Повысить отряд', promo.displayName, 'promote', () => { markAsked(`promo:${promo.id}`); selectUnit(promo); });
+    if (view.self.cultureStored >= view.self.nextPolicyCost && !asked.has('policy') && Object.values(view.self.policies).reduce((a, b) => a + b, 0) < 15) {
+      todo('policy', 'Принять черту', 'Накопилась культура', 'culture', () => { markAsked('policy'); openModal('policy'); });
+    }
+    const deal = view.deals.find((d) => d.state === 'pending' && d.toSeat === view.mySeatId && !asked.has(`deal:${d.id}`));
+    if (deal) todo('deal', 'Ответить на сделку', view.seats.find((s) => s.id === deal.fromSeat)?.displayName ?? '', 'deal', () => { markAsked(`deal:${deal.id}`); openModal('diplomacy'); });
+    for (const c of view.cities) {
+      if (!c.queue.length && !orders.autoCities.has(c.id) && !asked.has(`city:${c.id}`)) todo('city', 'Выбрать постройку', `Город ${c.name}`, 'production', () => openCity(c));
+    }
+    for (const u of awaiting) todo('unit', 'Отряд ждёт приказа', u.displayName, u.type, () => selectUnit(u));
+    return list;
+  })();
+
   /** Главная кнопка: сначала ведёт по незавершённым делам, затем закрывает ход. */
   const primary = ((): PrimaryAction => {
     if (!view) return { id: 'none', label: '', icon: 'skip', tone: 'wait', run: () => {} };
-    const todo = (id: string, label: string, hint: string, icon: string, run: () => void): PrimaryAction => ({ id, label, hint, icon, tone: 'todo', run: () => { sfx.click(); run(); } });
     if (view.phase === 'ended') return { id: 'ended', label: 'Партия окончена', icon: 'trophy', tone: 'wait', run: () => {} };
     if (view.paused) return { id: 'resume', label: 'Продолжить партию', hint: 'Сейчас пауза', icon: 'skip', tone: 'pause', run: () => send({ type: 'PAUSE', paused: false }) };
     if (!view.self.alive) return { id: 'observe', label: 'Наблюдение', icon: 'explore', tone: 'wait', run: () => {} };
@@ -736,22 +758,16 @@ export function App() {
       const alive = view.seats.filter((s) => s.alive);
       return { id: 'waiting', label: 'Ждём соперников', hint: `Готовы ${alive.filter((s) => s.ready).length} из ${alive.length}. Нажмите, чтобы вернуться`, icon: 'sleep', tone: 'wait', run: () => { sfx.click(); cancelledReadyRef.current = true; send({ type: 'READY', value: false }); } };
     }
-    if (!view.self.course) return todo('course', 'Выбрать курс', 'Бесплатный бонус на всю партию', 'scroll', () => openModal('policy'));
-    if (!view.self.currentTech && view.self.techs.length < TECHS.length) return todo('tech', 'Выбрать исследование', 'Сейчас наука простаивает', 'science', () => openModal('tech'));
-    const shooter = view.cities.find((c) => c.canShoot && !asked.has(`shot:${c.id}`) && getCityEnemiesInRange(view, c).length > 0);
-    if (shooter) return todo('shot', 'Обстрелять врага', `Город ${shooter.name}`, 'target', () => { markAsked(`shot:${shooter.id}`); openCity(shooter); setCityShotMode(true); });
-    const promo = view.units.find((u) => u.owner === view.mySeatId && u.promotionsReady > 0 && !asked.has(`promo:${u.id}`));
-    if (promo) return todo('promo', 'Повысить отряд', promo.displayName, 'promote', () => { markAsked(`promo:${promo.id}`); selectUnit(promo); });
-    if (view.self.cultureStored >= view.self.nextPolicyCost && !asked.has('policy') && Object.values(view.self.policies).reduce((a, b) => a + b, 0) < 15) {
-      return todo('policy', 'Принять черту', 'Накопилась культура', 'culture', () => { markAsked('policy'); openModal('policy'); });
-    }
-    const deal = view.deals.find((d) => d.state === 'pending' && d.toSeat === view.mySeatId && !asked.has(`deal:${d.id}`));
-    if (deal) return todo('deal', 'Ответить на сделку', view.seats.find((s) => s.id === deal.fromSeat)?.displayName ?? '', 'deal', () => { markAsked(`deal:${deal.id}`); openModal('diplomacy'); });
-    const idle = view.cities.find((c) => !c.queue.length && !orders.autoCities.has(c.id) && !asked.has(`city:${c.id}`));
-    if (idle) return todo('city', 'Выбрать постройку', `Город ${idle.name}`, 'production', () => openCity(idle));
-    if (awaiting.length) return todo('unit', 'Отряд ждёт приказа', awaiting.length > 1 ? `Осталось отрядов: ${awaiting.length}` : awaiting[0]!.displayName, awaiting[0]!.type, () => { nextUnit(); });
+    if (todos[0]?.id === 'unit') return { ...todos[0], hint: awaiting.length > 1 ? `Осталось отрядов: ${awaiting.length}` : todos[0].hint!, run: () => { sfx.click(); nextUnit(); } };
+    if (todos[0]) return todos[0];
     return { id: 'end', label: 'Завершить ход', hint: 'Все дела сделаны', icon: 'skip', tone: 'end', run: endTurn };
   })();
+
+  const unitDot = todos.findIndex((t) => t.id === 'unit');
+  const dots: Todo[] = todos.map((t, i) => ({
+    key: `${t.id}:${i}`, icon: t.icon, label: `${t.label}. ${t.hint}`, run: t.run,
+    active: t.id === 'unit' && unitDot === 0 ? awaiting[i]?.id === selectedUnitId : i === 0,
+  }));
 
   // ——— Клавиатура ———
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -919,9 +935,9 @@ export function App() {
 
   if (!view) {
     return (
-      <div className="lobby-screen">
-        <div className="lobby-card" style={{ maxWidth: 380, textAlign: 'center', alignItems: 'center' }}>
-          <h2 className="serif" style={{ fontSize: 26, color: 'var(--gold-bright)' }}>Готовим карту…</h2>
+      <div className="lobby-page">
+        <div className="lobby-card small">
+          <h2>Готовим карту…</h2>
           <button className="btn" onClick={leaveRoom}>Вернуться в меню</button>
         </div>
       </div>
@@ -957,10 +973,10 @@ export function App() {
         onTileRightClick={handleTileRightClick}
         onTileHover={setHoveredTile}
       />
-      <MapHover view={view} tile={tileAt(hoveredTile)} forecast={forecast} shotDamage={shotTarget && selectedCity ? previewCityShotDamage(view, tileMap, selectedCity, shotTarget) : null} enabled={!modal} />
+      <MapHover view={view} tile={tileAt(hoveredTile)} forecast={touchTarget ? null : forecast} shotDamage={shotTarget && selectedCity ? previewCityShotDamage(view, tileMap, selectedCity, shotTarget) : null} enabled={!modal} />
 
       <div className={`hud ${selectedCity ? 'with-city' : ''}`} style={{ zoom: prefs.scale, ['--z' as string]: prefs.scale }}>
-        {!selectedCity && <TopHud view={view} modal={modal} journalOpen={journalOpen} unread={unread} pendingDeals={view.deals.filter((d) => d.state === 'pending' && d.toSeat === view.mySeatId).length} onOpen={openModal} onJournal={() => { sfx.click(); setJournalOpen((o) => !o); setUnread(0); }} />}
+        <TopHud view={view} modal={modal} journalOpen={journalOpen} unread={unread} pendingDeals={view.deals.filter((d) => d.state === 'pending' && d.toSeat === view.mySeatId).length} onOpen={openModal} onJournal={() => { sfx.click(); setJournalOpen((o) => !o); setUnread(0); }} />
 
         <div className="banners">
           {!connected && <div className="panel banner bad">Связь потеряна, переподключаемся…</div>}
@@ -1012,36 +1028,42 @@ export function App() {
           />
         )}
 
-        <div className="bottom-left">
-          {selectedUnit && (
-            <UnitPanel
-              view={view}
-              unit={selectedUnit}
-              moveMode={moveMode}
-              route={routes.get(selectedUnit.id)}
-              sleeping={orders.sleeping.has(selectedUnit.id)}
-              siteFound={selectedUnit.type === 'settler' && hasCitySite}
-              settle={selectedUnit.type === 'settler' ? previewSettleInfo(view, tileMap, selectedUnit.q, selectedUnit.r) : null}
-              touchHint={touchTarget ? 'Нажмите на ту же клетку ещё раз, чтобы подтвердить' : null}
-              actions={unitActions}
-              send={send}
-            />
-          )}
-          {foreignCity && <ForeignCityPanel view={view} tile={foreignCity} onClose={deselect} onDiplomacy={() => openModal('diplomacy')} />}
-          {showTile && <TilePanel view={view} tile={tile} selectedCity={selectedCity} onClose={() => setSelectedTile(selectedCity ? [selectedCity.q, selectedCity.r] : null)} onDiplomacy={() => openModal('diplomacy')} send={send} />}
-        </div>
+        <div className="bottom">
+          <div className="bottom-left">
+            {touchTarget && forecast && ownUnit && (
+              <Forecast f={forecast} onCancel={() => setTouchTarget(null)} onAttack={() => { const to = touchTarget; setTouchTarget(null); orderTo(ownUnit, to); }} />
+            )}
+            {selectedUnit && (
+              <UnitPanel
+                view={view}
+                unit={selectedUnit}
+                moveMode={moveMode}
+                route={routes.get(selectedUnit.id)}
+                sleeping={orders.sleeping.has(selectedUnit.id)}
+                siteFound={selectedUnit.type === 'settler' && hasCitySite}
+                settle={selectedUnit.type === 'settler' ? previewSettleInfo(view, tileMap, selectedUnit.q, selectedUnit.r) : null}
+                touchHint={touchTarget ? 'Нажмите на ту же клетку ещё раз, чтобы подтвердить' : null}
+                actions={unitActions}
+                send={send}
+              />
+            )}
+            {foreignCity && <ForeignCityPanel view={view} tile={foreignCity} onClose={deselect} onDiplomacy={() => openModal('diplomacy')} />}
+            {showTile && <TilePanel view={view} tile={tile} selectedCity={selectedCity} onClose={() => setSelectedTile(selectedCity ? [selectedCity.q, selectedCity.r] : null)} onDiplomacy={() => openModal('diplomacy')} send={send} />}
+          </div>
 
-        <TurnDock
-          view={view}
-          camera={camera}
-          viewport={viewport}
-          layers={prefs.layers}
-          action={primary}
-          canEndEarly={primary.tone === 'todo'}
-          onCamera={setCamera}
-          onLayers={(fn) => setPrefs((p) => ({ ...p, layers: fn(p.layers) }))}
-          onEndTurn={endTurn}
-        />
+          <TurnDock
+            view={view}
+            camera={camera}
+            viewport={viewport}
+            layers={prefs.layers}
+            action={primary}
+            todos={dots}
+            canEndEarly={primary.tone === 'todo'}
+            onCamera={setCamera}
+            onLayers={(fn) => setPrefs((p) => ({ ...p, layers: fn(p.layers) }))}
+            onEndTurn={endTurn}
+          />
+        </div>
       </div>
 
       {toast && <div className="toast" role="alert">{toast}</div>}
@@ -1057,6 +1079,7 @@ export function App() {
           onToggleSound={(sound) => setPrefs((p) => ({ ...p, sound }))}
           onHudScale={(scale) => setPrefs((p) => ({ ...p, scale }))}
           onClose={() => setModal(null)}
+          onTab={setModal}
           onSend={send}
           onSelectUnit={(id) => { const u = view.units.find((x) => x.id === id); if (u) { setModal(null); selectUnit(u); } }}
           onSelectCity={(id) => { const c = view.cities.find((x) => x.id === id); if (c) openCity(c); }}

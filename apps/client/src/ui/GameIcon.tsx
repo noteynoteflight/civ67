@@ -7,13 +7,13 @@ export function isGameIcon(name: string): name is GameIconName {
   return name in GAME_ICON_PATHS;
 }
 
-/** Цвета доходов едины для панелей, подсказок и карты. */
+/** Цвета доходов на белых панелях, значения в styles.css. Для тёмных плашек карты есть свои в terrainPainter. */
 export const YIELD_COLORS = {
-  food: '#8fd062',
-  production: '#f0a35a',
-  gold: '#f5cf5b',
-  science: '#6cc5f0',
-  culture: '#d29bf2',
+  food: 'var(--food)',
+  production: 'var(--prod)',
+  gold: 'var(--gold)',
+  science: 'var(--sci)',
+  culture: 'var(--cul)',
 } as const;
 
 export type YieldKey = keyof typeof YIELD_COLORS;

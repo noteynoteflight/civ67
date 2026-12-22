@@ -6,6 +6,7 @@ import type { CityDetailView, PlayerView, TileView } from '@veka/protocol';
 import type { SendCommand } from '../../state/commands';
 import { computeTileYields, hexDist } from '../../map/hexMath';
 import { sfx } from '../../audio/sfx';
+import { Icon } from '../Icons';
 import { GameIcon, YIELD_LABELS, YieldIcon } from '../GameIcon';
 
 export function resourceUse(id: ResourceId): string {
@@ -61,9 +62,9 @@ export function TileTooltip({ view, tile, x, y, viewport }: { view: PlayerView; 
         <TileYields tile={tile} nation={view.self.nation} golden={view.self.goldenAgeTurns > 0 && tile.ownerSeat === view.mySeatId} />
       </p>
       {notes.length > 0 && <p className="muted">{notes.join(' · ')}</p>}
-      {res && <p><GameIcon name={res.id} size={16} color="#ffe4a8" /> <b>{res.name}</b>: {resourceUse(res.id)}{tile.improvement ? '' : '. Нужно улучшить клетку'}</p>}
+      {res && <p><GameIcon name={res.id} size={16} color="var(--gold)" /> <b>{res.name}</b>: {resourceUse(res.id)}{tile.improvement ? '' : '. Нужно улучшить клетку'}</p>}
       {tile.improvement && <p>{IMPROVEMENTS[tile.improvement as ImprovementId]?.name}</p>}
-      {tile.ruins && <p><GameIcon name="ruins" size={16} color="#ffe4a8" /> Древние руины: зайдите отрядом и получите награду</p>}
+      {tile.ruins && <p><GameIcon name="ruins" size={16} color="var(--gold)" /> Древние руины: зайдите отрядом и получите награду</p>}
       {owner && !tile.city && <p className="muted">Земля: {NATION_BY_ID[owner.nation as NationId]?.name}</p>}
       {tile.state === 'explored' && <p className="muted">Сейчас не видно: отряды могли измениться</p>}
     </div>
@@ -102,10 +103,10 @@ export function TilePanel({ view, tile, selectedCity, onClose, onDiplomacy, send
           <h3>{tileTitle(tile)}{owner && <small>{own ? view.cities.find((c) => c.id === tile.ownerCity)?.name ?? 'ваша земля' : NATION_BY_ID[owner.nation as NationId]?.name}</small>}</h3>
           <TileYields tile={tile} nation={view.self.nation} golden={own && view.self.goldenAgeTurns > 0} />
         </div>
-        <button className="panel-close" onClick={onClose} aria-label="Закрыть">×</button>
+        <button className="panel-close" onClick={onClose} aria-label="Закрыть"><Icon name="close" size={16} strokeWidth={2.6} /></button>
       </header>
       {res && (
-        <p className="tile-res"><GameIcon name={res.id} size={22} color="#ffe4a8" /><span><b>{res.name}</b>: {resourceUse(res.id)}{res.revealedBy && !view.self.techs.includes(res.revealedBy) ? `. Нужна технология «${TECH_BY_ID[res.revealedBy].name}»` : own && tile.improvement ? '. Подключено' : own ? '. Улучшите клетку, чтобы подключить' : ''}</span></p>
+        <p className="tile-res"><GameIcon name={res.id} size={22} color="var(--gold)" /><span><b>{res.name}</b>: {resourceUse(res.id)}{res.revealedBy && !view.self.techs.includes(res.revealedBy) ? `. Нужна технология «${TECH_BY_ID[res.revealedBy].name}»` : own && tile.improvement ? '. Подключено' : own ? '. Улучшите клетку, чтобы подключить' : ''}</span></p>
       )}
       {own && (
         <div className="tile-actions">
@@ -159,19 +160,19 @@ export function ForeignCityPanel({ view, tile, onClose, onDiplomacy }: { view: P
   return (
     <section className="panel unit-panel" aria-label="Чужой город">
       <header>
-        <span className="unit-portrait" style={{ background: nation?.color, borderColor: nation?.secondaryColor }}><GameIcon name={seat?.nation ?? 'city'} size={42} color="#fff" /></span>
+        <span className="unit-portrait" style={{ background: nation?.color }}><GameIcon name={seat?.nation ?? 'city'} size={42} color="#fff" /></span>
         <div className="unit-info">
           <h3>{c.name}<small>{nation?.name}</small></h3>
           <span className={`unit-status ${seat?.relation === 'war' ? 'war' : ''}`}>{seat?.relation === 'war' ? 'Война' : 'Мир'}{c.originalCapitalOf ? ' · исходная столица' : ''}</span>
           <div className="unit-stats">
             <span><GameIcon name="population" size={16} /> {c.population}</span>
-            <span><GameIcon name="heal" size={16} color="#8fe069" /> {c.hp}/{c.maxHp}</span>
-            <span><GameIcon name="war" size={16} color="#ffd0a0" /> {c.strength ?? '?'}</span>
+            <span><GameIcon name="heal" size={16} color="var(--food)" /> {c.hp}/{c.maxHp}</span>
+            <span><GameIcon name="war" size={16} color="var(--ink-2)" /> {c.strength ?? '?'}</span>
             {c.hasWalls && <span><GameIcon name="walls" size={16} /> стены</span>}
           </div>
           {tile.state === 'explored' && <p className="muted">Сведения с хода {c.seenTurn}</p>}
         </div>
-        <button className="panel-close" onClick={onClose} aria-label="Закрыть">×</button>
+        <button className="panel-close" onClick={onClose} aria-label="Закрыть"><Icon name="close" size={16} strokeWidth={2.6} /></button>
       </header>
       <div className="panel-row"><span className="muted">{nation?.traitName}: {nation?.traitDescription}</span><button className="btn" onClick={onDiplomacy}>Дипломатия</button></div>
     </section>

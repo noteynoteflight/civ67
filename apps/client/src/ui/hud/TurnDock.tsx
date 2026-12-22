@@ -15,6 +15,16 @@ export interface PrimaryAction {
   run: () => void;
 }
 
+/** Кружок над главной кнопкой: одно дело, к которому можно перейти сразу. */
+export interface Todo {
+  key: string;
+  icon: string;
+  label: string;
+  active: boolean;
+  run: () => void;
+}
+const MAX_DOTS = 6;
+
 /** Отдельный компонент, чтобы ежесекундный отсчёт не перерисовывал весь интерфейс. */
 function Timer({ view }: { view: PlayerView }) {
   const [offset, setOffset] = useState(0);
@@ -33,12 +43,13 @@ function Timer({ view }: { view: PlayerView }) {
   );
 }
 
-export function TurnDock({ view, camera, viewport, layers, action, canEndEarly, onCamera, onLayers, onEndTurn }: {
+export function TurnDock({ view, camera, viewport, layers, action, todos, canEndEarly, onCamera, onLayers, onEndTurn }: {
   view: PlayerView;
   camera: CameraState;
   viewport: { w: number; h: number };
   layers: MapLayers;
   action: PrimaryAction;
+  todos: Todo[];
   canEndEarly: boolean;
   onCamera: (fn: (c: CameraState) => CameraState) => void;
   onLayers: (fn: (l: MapLayers) => MapLayers) => void;
@@ -66,14 +77,21 @@ export function TurnDock({ view, camera, viewport, layers, action, canEndEarly, 
           ))}
         </div>
       </div>
+      {todos.length > 1 && (
+        <div className="dock-todos">
+          {todos.slice(0, MAX_DOTS).map((t) => (
+            <button key={t.key} className={t.active ? 'on' : ''} title={t.label} aria-label={t.label} onClick={t.run}><GameIcon name={t.icon} size={22} /></button>
+          ))}
+          {todos.length > MAX_DOTS && <span>+{todos.length - MAX_DOTS}</span>}
+        </div>
+      )}
       <div className="dock-main">
-        <button className={`primary-action ${action.tone}`} onClick={action.run} data-action={action.id}>
-          <span className="primary-icon"><GameIcon name={action.icon} size={34} /></span>
+        <button className={`primary-action ${action.tone}`} onClick={action.run} data-action={action.id} title="Enter">
           <span className="primary-text">
             <b>{action.label}</b>
             {action.hint && <small>{action.hint}</small>}
           </span>
-          <kbd>Enter</kbd>
+          <span className="primary-icon">{action.tone === 'todo' || action.tone === 'end' ? <Icon name="arrowRight" size={26} strokeWidth={2.6} /> : <GameIcon name={action.icon} size={26} />}</span>
         </button>
         <div className="panel dock-turn">
           <span title={formatGameYear(view.turn, view.maxTurns)}><b>Ход {view.turn}</b> из {view.maxTurns}</span>

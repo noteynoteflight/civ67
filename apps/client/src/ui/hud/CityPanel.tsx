@@ -8,6 +8,7 @@ import type { SendCommand } from '../../state/commands';
 import { sfx } from '../../audio/sfx';
 import { GameIcon, YIELD_LABELS, YieldIcon, type YieldKey } from '../GameIcon';
 import { Icon } from '../Icons';
+import { plural, turnsLabel } from '../plural';
 
 interface Option {
   kind: OrderKind;
@@ -19,9 +20,6 @@ interface Option {
   buyable: boolean;
 }
 
-const PROFILE_ICONS: Record<CityProfileId, string> = {
-  balance: 'home', growth: 'food', production: 'production', science: 'science', trade: 'gold', defense: 'shield',
-};
 const PROFILE_SHORT: Record<CityProfileId, string> = {
   balance: 'Баланс', growth: 'Рост', production: 'Стройка', science: 'Наука', trade: 'Золото', defense: 'Оборона',
 };
@@ -134,21 +132,27 @@ export function CityPanel({ view, city, auto, shotMode, enemies, onAuto, onShot,
     const key = `${o.kind}:${o.id}`;
     const price = o.cost * GOLD_BUY_MULTIPLIER;
     const tip = tips.get(key);
+    const off = Boolean(o.blocked) || locked || full;
+    const build = () => { sfx.click(); send({ type: 'QUEUE', city: city.id, action: 'add', order: { kind: o.kind, refId: o.id } }); };
     return (
       <div key={key} className={`build-row ${o.blocked ? 'blocked' : ''} ${tip ? 'tip' : ''}`}>
-        <button className="build-main" disabled={Boolean(o.blocked) || locked || full} onClick={() => { sfx.click(); send({ type: 'QUEUE', city: city.id, action: 'add', order: { kind: o.kind, refId: o.id } }); }}>
-          <span className={`build-icon ${o.kind}`}><GameIcon name={o.id} size={28} /></span>
+        <button className="build-main" disabled={off} onClick={build}>
+          <span className="build-icon"><GameIcon name={o.id} size={30} /></span>
           <span className="build-text">
             <b>{o.name}</b>
             <small>{o.blocked ?? o.effect}</small>
             {tip && <em>{tip}</em>}
           </span>
-          {!o.blocked && <span className="build-turns">{turns(o.cost)}<small>х.</small></span>}
         </button>
-        {!o.blocked && o.buyable && (
-          <button className="build-buy" disabled={locked || view.self.gold < price} title={view.self.gold < price ? `Не хватает ${Math.ceil(price - view.self.gold)} золота` : 'Купить сразу'} onClick={() => { sfx.coin(); send({ type: 'BUY_ORDER', city: city.id, order: { kind: o.kind as 'building' | 'unit', refId: o.id } }); }}>
-            <YieldIcon kind="gold" size={16} /> {price}
-          </button>
+        {!o.blocked && (
+          <span className="build-side">
+            <button className="build-turns" disabled={off} tabIndex={-1} title="Построить" onClick={build}>{turnsLabel(turns(o.cost))}</button>
+            {o.buyable && (
+              <button className="build-buy" disabled={locked || view.self.gold < price} title={view.self.gold < price ? `Не хватает ${Math.ceil(price - view.self.gold)} золота` : 'Купить сразу'} onClick={() => { sfx.coin(); send({ type: 'BUY_ORDER', city: city.id, order: { kind: o.kind as 'building' | 'unit', refId: o.id } }); }}>
+                <YieldIcon kind="gold" size={15} /> {price}
+              </button>
+            )}
+          </span>
         )}
       </div>
     );
@@ -157,47 +161,52 @@ export function CityPanel({ view, city, auto, shotMode, enemies, onAuto, onShot,
   return (
     <aside className="panel city-panel" aria-label={`Город ${city.name}`}>
       <header>
-        {view.cities.length > 1 && <button className="round-btn" onClick={() => go(-1)} aria-label="Предыдущий город"><Icon name="chevronLeft" size={18} strokeWidth={2.4} /></button>}
-        <h2>{city.originalCapitalOf && <span className="star" title="Столица">★</span>}{city.name}</h2>
-        {view.cities.length > 1 && <button className="round-btn" onClick={() => go(1)} aria-label="Следующий город"><Icon name="chevronRight" size={18} strokeWidth={2.4} /></button>}
-        <button className="panel-close" onClick={onClose} aria-label="Закрыть город">×</button>
+        <div>
+          <h2>{city.originalCapitalOf && <span className="star" title="Столица">★</span>}{city.name}</h2>
+          <p>{plural(city.population, 'житель', 'жителя', 'жителей')}, {growth ? `ещё один через ${turnsLabel(growth)}` : 'еды на рост не хватает'}</p>
+        </div>
+        {view.cities.length > 1 && <button className="round-btn" onClick={() => go(-1)} aria-label="Предыдущий город"><Icon name="chevronLeft" size={20} strokeWidth={2.4} /></button>}
+        {view.cities.length > 1 && <button className="round-btn" onClick={() => go(1)} aria-label="Следующий город"><Icon name="chevronRight" size={20} strokeWidth={2.4} /></button>}
+        <button className="round-btn" onClick={onClose} aria-label="Закрыть город"><Icon name="close" size={18} strokeWidth={2.6} /></button>
       </header>
       <div className="city-scroll">
         <div className="city-yields">
           {yields.map(([k, v]) => <span key={k} data-tip={`${YIELD_LABELS[k]} за ход`}><YieldIcon kind={k} size={22} /><b className={v < 0 ? 'neg' : ''}>{v > 0 ? '+' : ''}{v}</b></span>)}
         </div>
         <div className="city-bars">
-          <div><span><GameIcon name="population" size={15} /> Жителей: <b>{city.population}</b></span><span>{growth ? `+1 через ${growth} х.` : 'не растёт, не хватает еды'}</span></div>
-          <div className="bar food"><span style={{ width: `${Math.min(100, (city.foodStored / Math.max(1, city.foodNeeded)) * 100)}%` }} /></div>
-          <div><span><GameIcon name="found" size={15} /> Границы</span><span>{border ? `новая клетка через ${border} х.` : 'не растут'}</span></div>
-          <div className="bar culture"><span style={{ width: `${Math.min(100, (city.cultureStored / Math.max(1, city.cultureNeeded)) * 100)}%` }} /></div>
+          {([
+            ['Рост', growth ? `${growth} х.` : 'нет', 'food', city.foodStored / Math.max(1, city.foodNeeded), `Запас еды: ${Math.floor(city.foodStored)} из ${city.foodNeeded}\nКогда наберётся, появится новый житель`],
+            ['Границы', border ? `${border} х.` : 'нет', 'culture', city.cultureStored / Math.max(1, city.cultureNeeded), `Культура: ${Math.floor(city.cultureStored)} из ${city.cultureNeeded}\nКогда наберётся, город займёт новую клетку`],
+            ['Оборона', `${city.strength}`, 'hp', city.hp / Math.max(1, city.maxHp), `Сила обороны ${city.strength}\nЗдоровье города: ${city.hp} из ${city.maxHp}`],
+          ] as const).map(([label, value, tone, part, tip]) => (
+            <div key={label} data-tip={tip} tabIndex={0}>
+              <span>{label}<b>{value}</b></span>
+              <span className={`bar ${tone}`}><span style={{ width: `${Math.min(100, part * 100)}%` }} /></span>
+            </div>
+          ))}
         </div>
-        <div className="city-defense">
-          <span><GameIcon name="heal" size={16} color="#8fe069" /> {city.hp}/{city.maxHp}</span>
-          <span><GameIcon name="shield" size={16} color="#a8dcf5" /> сила {city.strength}</span>
-          {enemies > 0 && city.canShoot && (
-            <button className={`btn danger ${shotMode ? 'active' : ''}`} disabled={locked} onClick={onShot}><GameIcon name="target" size={16} /> {shotMode ? 'Выберите цель' : 'Обстрелять врага'}</button>
-          )}
-        </div>
-        <div className="city-focus" role="group" aria-label="Чем заняты жители">
+        {enemies > 0 && city.canShoot && (
+          <button className="btn danger" disabled={locked} onClick={onShot}><GameIcon name="target" size={18} /> {shotMode ? 'Выберите цель на карте' : 'Обстрелять врага'}</button>
+        )}
+        <div className="seg city-focus" role="group" aria-label="Чем заняты жители">
           {CITY_PROFILES.slice().sort((a) => (a.id === 'balance' ? -1 : 0)).map((p) => (
             <button key={p.id} className={city.profile === p.id ? 'active' : ''} disabled={locked} onClick={() => { sfx.click(); send({ type: 'PROFILE', city: city.id, profile: p.id }); }}>
-              <GameIcon name={PROFILE_ICONS[p.id]} size={20} />{PROFILE_SHORT[p.id]}
+              {PROFILE_SHORT[p.id]}
             </button>
           ))}
         </div>
 
-        <h4>Сейчас строится</h4>
         {current ? (
           <>
+            <h4>Сейчас строится</h4>
             {city.queue.map((q, i) => (
               <div key={`${q.kind}:${q.refId}:${i}`} className={`queue-row ${i === 0 ? 'current' : ''}`}>
-                <span className={`build-icon ${q.kind}`}><GameIcon name={q.refId} size={i === 0 ? 30 : 20} /></span>
+                <span className="build-icon"><GameIcon name={q.refId} size={i === 0 ? 30 : 20} /></span>
                 <span className="queue-text">
                   <b>{q.name}</b>
                   {i === 0 && <span className="bar production"><span style={{ width: `${Math.min(100, (q.invested / Math.max(1, q.cost)) * 100)}%` }} /></span>}
                 </span>
-                <span className="queue-turns">{q.turnsLeft} х.</span>
+                <span className="queue-turns">{turnsLabel(q.turnsLeft)}</span>
                 {i > 0 && <button className="round-btn" disabled={locked} aria-label="Построить раньше" title="Раньше" onClick={() => send({ type: 'QUEUE', city: city.id, action: 'move_up', index: i })}><Icon name="arrowUp" size={14} strokeWidth={2.4} /></button>}
                 <button className="round-btn" disabled={locked} aria-label="Убрать из очереди" title="Убрать" onClick={() => send({ type: 'QUEUE', city: city.id, action: 'remove', index: i })}><Icon name="close" size={14} strokeWidth={2.4} /></button>
               </div>
@@ -205,8 +214,7 @@ export function CityPanel({ view, city, auto, shotMode, enemies, onAuto, onShot,
           </>
         ) : (
           <div className="queue-empty">
-            <p>{city.autoBuilding ? <>Советник строит: <b>{city.autoBuilding.name}</b>, {city.autoBuilding.turnsLeft} х.</> : 'Город меняет производство на золото.'}</p>
-            <label><input type="checkbox" checked={auto} onChange={(e) => onAuto(e.target.checked)} /> Доверить советнику и не спрашивать</label>
+            <p>{city.autoBuilding ? <>Советник строит: <b>{city.autoBuilding.name}</b>, {turnsLabel(city.autoBuilding.turnsLeft)}</> : 'Город меняет производство на золото.'}</p>
           </div>
         )}
 
@@ -214,7 +222,7 @@ export function CityPanel({ view, city, auto, shotMode, enemies, onAuto, onShot,
           <h4>{current ? 'Добавить в очередь' : 'Что построить?'}</h4>
           <span className="muted">{full ? 'Очередь заполнена' : `${city.queue.length}/${MAX_QUEUE_LENGTH}`}</span>
         </div>
-        <div className="tabs" role="tablist">
+        <div className="seg" role="tablist">
           {TABS.map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}</button>)}
         </div>
         {free.map(row)}
@@ -232,6 +240,9 @@ export function CityPanel({ view, city, auto, shotMode, enemies, onAuto, onShot,
         )}
         <p className="muted city-foot">Нажмите на клетку вокруг города, чтобы улучшить её, купить или назначить жителя.</p>
       </div>
+      {!current && (
+        <footer><button className={`btn ${auto ? 'primary' : ''}`} aria-pressed={auto} onClick={() => { sfx.click(); onAuto(!auto); }}>{auto ? 'Строит советник. Вернуть управление' : 'Доверить стройку советнику'}</button></footer>
+      )}
     </aside>
   );
 }

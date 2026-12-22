@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { formatGameYear } from '@veka/content';
 import type { Coord, FeedEntryView, PlayerView } from '@veka/protocol';
+import { Icon } from '../Icons';
 import { GameIcon } from '../GameIcon';
 
 export interface Notice {
@@ -51,7 +52,7 @@ export function NoticeStack({ notices, onOpen, onDismiss, onClear }: {
             <GameIcon name={n.icon} size={22} />
             <span>{n.text}</span>
           </button>
-          <button className="notice-close" onClick={() => onDismiss(n.id)} aria-label="Скрыть">×</button>
+          <button className="notice-close" onClick={() => onDismiss(n.id)} aria-label="Скрыть"><Icon name="close" size={16} strokeWidth={2.6} /></button>
         </div>
       ))}
       {notices.length > 1 && <button className="link-btn notices-clear" onClick={onClear}>Скрыть все{notices.length > 4 ? ` (${notices.length})` : ''}</button>}
@@ -67,8 +68,8 @@ export function Journal({ view, onJump, onClose }: { view: PlayerView; onJump: (
   const turns = [...new Set(list.map((e) => e.turn))].sort((a, b) => b - a);
   return (
     <aside className="panel journal" aria-label="Летопись">
-      <header><h3>Летопись</h3><button className="panel-close" onClick={onClose} aria-label="Закрыть летопись">×</button></header>
-      <div className="tabs" role="tablist">
+      <header><h3>Летопись</h3><button className="panel-close" onClick={onClose} aria-label="Закрыть летопись"><Icon name="close" size={16} strokeWidth={2.6} /></button></header>
+      <div className="seg" role="tablist">
         {FILTERS.map(([id, label]) => <button key={id} role="tab" aria-selected={filter === id} className={filter === id ? 'active' : ''} onClick={() => setFilter(id)}>{label}</button>)}
       </div>
       <div className="journal-list">

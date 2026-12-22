@@ -80,7 +80,7 @@ interface Props {
 }
 
 type Ctx = CanvasRenderingContext2D;
-const FONT = '"IBM Plex Sans", system-ui, sans-serif';
+const FONT = 'Onest, system-ui, sans-serif';
 
 function luminance(hex: string): number {
   const v = parseInt(hex.slice(1), 16);

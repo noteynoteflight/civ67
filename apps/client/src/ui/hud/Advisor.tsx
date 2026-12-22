@@ -16,7 +16,7 @@ export interface AdvisorActions {
 /** Первые шаги новой партии. Исчезает, когда всё сделано или игрок закрыл. */
 export function Advisor({ view, routesActive, actions }: { view: PlayerView; routesActive: boolean; actions: AdvisorActions }) {
   const [hidden, setHidden] = useState(() => localStorage.getItem(KEY) === '1');
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.innerWidth < 820);
   if (hidden || view.turn > 40 || !view.self.alive) return null;
   const mine = view.units.filter((u) => u.owner === view.mySeatId);
   const explored = view.tiles.filter((t) => t.state !== 'hidden').length;
@@ -37,7 +37,7 @@ export function Advisor({ view, routesActive, actions }: { view: PlayerView; rou
         <button className="advisor-toggle" onClick={() => setCollapsed((c) => !c)} aria-expanded={!collapsed}>
           <b>Первые шаги</b><span>{steps.length - left}/{steps.length}</span>
         </button>
-        <button className="panel-close" title="Больше не показывать" aria-label="Больше не показывать" onClick={() => { localStorage.setItem(KEY, '1'); setHidden(true); }}>×</button>
+        <button className="panel-close" title="Больше не показывать" aria-label="Больше не показывать" onClick={() => { localStorage.setItem(KEY, '1'); setHidden(true); }}><Icon name="close" size={16} strokeWidth={2.6} /></button>
       </header>
       {!collapsed && steps.map((s) => (
         <button key={s.label} className={`advisor-step ${s.done ? 'done' : ''}`} disabled={s.done} onClick={s.run}>

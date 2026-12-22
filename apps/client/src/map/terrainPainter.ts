@@ -7,7 +7,9 @@ import {
 } from '@veka/content';
 import type { PlayerView, TileView } from '@veka/protocol';
 import { GAME_ICON_PATHS, type GameIconName } from '../ui/gameIconPaths';
-import { YIELD_COLORS } from '../ui/GameIcon';
+
+/** Светлые цвета доходов для тёмных плашек на карте. */
+const MAP_YIELD_COLORS = { food: '#8fd062', production: '#f0a35a', gold: '#f5cf5b' } as const;
 import { HEX_DIRS, HEX_SIZE, axialToPixel, computeTileYields, tileKey } from './hexMath';
 
 /**
@@ -523,12 +525,12 @@ function drawYieldPips(ctx: Ctx, tile: TileView, nation: string, golden: boolean
   ctx.beginPath();
   ctx.roundRect(x - w / 2, y - 7, w, 14, 7);
   ctx.fill();
-  ctx.font = '700 10.5px "IBM Plex Sans", system-ui, sans-serif';
+  ctx.font = '700 10.5px Onest, system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   items.forEach((k, i) => {
     const px = x - w / 2 + 4 + i * step;
-    drawIcon(ctx, k, px + 5, y, 9.5, YIELD_COLORS[k]);
+    drawIcon(ctx, k, px + 5, y, 9.5, MAP_YIELD_COLORS[k]);
     ctx.fillStyle = '#ffffff';
     ctx.fillText(String(yl[k]), px + 11, y + 0.8);
   });

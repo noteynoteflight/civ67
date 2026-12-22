@@ -52,46 +52,35 @@ export function EntryFolioScreen(p: EntryProps) {
   };
 
   return (
-    <div className="atlas-page">
-      <svg className="atlas-compass-watermark" viewBox="0 0 240 240" aria-hidden="true">
-        <circle cx="120" cy="120" r="106" fill="none" stroke="currentColor" strokeWidth="1" />
-        <circle cx="120" cy="120" r="88" fill="none" stroke="currentColor" strokeWidth="0.7" strokeDasharray="3 5" />
-        <circle cx="120" cy="120" r="14" fill="none" stroke="currentColor" strokeWidth="1" />
-        <path d="M120 8 L131 109 L232 120 L131 131 L120 232 L109 131 L8 120 L109 109 Z" fill="none" stroke="currentColor" strokeWidth="1" />
-        <path d="M120 34 L126 114 L206 120 L126 126 L120 206 L114 126 L34 120 L114 114 Z" fill="currentColor" opacity="0.1" />
-      </svg>
-
-      <div className="atlas-spread">
-        {/* LEFT FOLIO: Masthead, ruler name, 16 nations, spotlight dossier */}
-        <section className="atlas-folio">
-          <header className="atlas-masthead">
-            <div className="atlas-title-row">
-              <h1>ВЕКА</h1>
-              <span className="atlas-edition">Одновременная 4X-стратегия</span>
+    <div className="lobby-page">
+      <div className="lobby-spread">
+        {/* Слева: имя, темп, держава, вход по коду */}
+        <section className="lobby-card">
+          <header>
+            <div className="lobby-title">
+              <h1>Века</h1>
+              <span className="lobby-note">Пошаговая стратегия, где все ходят одновременно</span>
             </div>
-            <p className="atlas-lead">
-              От первых поселений до космической эпохи. {NATIONS.length} держав с уникальными бонусами, отрядами и постройками.
-            </p>
           </header>
 
-          <div className="atlas-row-inline">
-            <label className="atlas-field" style={{ flex: 1 }}>
+          <div className="lobby-row">
+            <label className="field">
               <span>Имя правителя</span>
               <input
-                className="atlas-input"
+                className="input"
                 value={p.playerName}
                 onChange={(e) => p.setPlayerName(e.target.value)}
                 maxLength={24}
               />
             </label>
-            <div className="atlas-field" style={{ minWidth: 180 }}>
+            <div className="field">
               <span>Темп (ходов)</span>
-              <div className="atlas-pills">
+              <div className="seg">
                 {[60, 90, 120, 200].map((v) => (
                   <button
                     key={v}
                     type="button"
-                    className={`atlas-pill tabular ${p.maxTurns === v ? 'active' : ''}`}
+                    className={`tabular ${p.maxTurns === v ? 'active' : ''}`}
                     onClick={() => {
                       p.setMaxTurns(v);
                       sfx.click();
@@ -104,11 +93,11 @@ export function EntryFolioScreen(p: EntryProps) {
             </div>
           </div>
 
-          <div className="atlas-section-head">
-            <span>Держава ({NATIONS.length})</span>
+          <div className="lobby-head">
+            <h2>Ваша держава</h2>
             <button
               type="button"
-              className="atlas-link-btn"
+              className="link-btn"
               onClick={() => {
                 const pick = NATIONS[Math.floor(Math.random() * NATIONS.length)]!;
                 p.setPickedNation(pick.id);
@@ -119,77 +108,66 @@ export function EntryFolioScreen(p: EntryProps) {
             </button>
           </div>
 
-          <div className="atlas-nation-grid">
+          <div className="nation-grid">
             {NATIONS.map((n) => (
               <button
                 key={n.id}
                 type="button"
-                className={`atlas-nation-btn ${p.pickedNation === n.id ? 'selected' : ''}`}
-                style={{ '--nation-col': n.color } as React.CSSProperties}
+                className={`nation-btn ${p.pickedNation === n.id ? 'selected' : ''}`}
                 onClick={() => {
                   p.setPickedNation(n.id);
                   sfx.click();
                 }}
               >
-                <span className="atlas-seal" style={{ background: n.color, borderColor: n.secondaryColor }}>
-                  <NationCrest nation={n.id} color="#f8f2e4" size={15} />
+                <span className="seal" style={{ background: n.color }}>
+                  <NationCrest nation={n.id} color="#fff" size={21} />
                 </span>
-                <span className="atlas-nation-name">{n.name}</span>
+                <span>{n.name}</span>
               </button>
             ))}
           </div>
 
           {activeNation && (
-            <div className="atlas-dossier">
-              <div className="atlas-dossier-seal" style={{ background: activeNation.color, borderColor: activeNation.secondaryColor }}>
-                <NationCrest nation={activeNation.id} color="#faf4e6" size={28} />
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="atlas-dossier-title">
-                  <strong>{activeNation.name}</strong>
-                  <span className="atlas-dossier-trait">{activeNation.traitName}</span>
-                </div>
-                <div className="atlas-dossier-desc">{activeNation.traitDescription}</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap', fontSize: 11, color: '#5c4b34' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                    <span style={{ width: 10, height: 10, borderRadius: 2, background: activeNation.color, border: '1px solid #3d3122' }} />
-                    <span style={{ width: 10, height: 10, borderRadius: 2, background: activeNation.secondaryColor, border: '1px solid #3d3122' }} />
-                  </span>
-                  <span>Города: {activeNation.capitalNames.slice(0, 4).join(', ')}</span>
-                </div>
+            <div className="nation-about">
+              <span className="seal lg" style={{ background: activeNation.color }}>
+                <NationCrest nation={activeNation.id} color="#fff" size={38} />
+              </span>
+              <div>
+                <b>{activeNation.name}</b><strong>{activeNation.traitName}</strong>
+                <p>{activeNation.traitDescription}</p>
+                <p className="lobby-note">Города: {activeNation.capitalNames.slice(0, 4).join(', ')}</p>
               </div>
             </div>
           )}
 
-          <div className="atlas-join-strip">
-            <span className="atlas-join-label">Войти по коду</span>
+          <div className="join-row">
+            <span>Есть код?</span>
             <input
-              className="atlas-input"
-              style={{ width: 112 }}
+              className="input"
               placeholder="Комната"
               value={p.joinRoomId}
               onChange={(e) => p.setJoinRoomId(e.target.value.toUpperCase())}
             />
             <input
-              className="atlas-input"
-              style={{ flex: 1, minWidth: 120 }}
+              className="input"
               placeholder="Инвайт-код"
               value={p.joinInvite}
               onChange={(e) => p.setJoinInvite(e.target.value.toUpperCase())}
             />
-            <button type="button" className="atlas-btn secondary" disabled={p.busy} onClick={p.onJoinExisting}>
+            <button type="button" className="btn" disabled={p.busy} onClick={p.onJoinExisting}>
               Войти
             </button>
           </div>
         </section>
 
-        {/* RIGHT FOLIO: Map generator, modifiers & primary CTAs */}
-        <section className="atlas-folio atlas-folio-map">
-          <div className="atlas-section-head">
-            <span>Мир и правила</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        {/* Справа: карта, правила и начало партии */}
+        <section className="lobby-card">
+          <div className="lobby-head">
+            <h2>Мир и правила</h2>
+            <div style={{ display: 'flex', gap: 6 }}>
               <input
-                className="atlas-input atlas-seed-input"
+                className="input tabular"
+                style={{ width: 120 }}
                 value={p.seed}
                 onChange={(e) => p.setSeed(e.target.value.toUpperCase().slice(0, 16))}
                 placeholder="ЗЕРНО"
@@ -197,7 +175,7 @@ export function EntryFolioScreen(p: EntryProps) {
               />
               <button
                 type="button"
-                className="atlas-icon-btn"
+                className="icon-btn"
                 title="Случайное зерно карты"
                 onClick={() => {
                   p.setSeed(makeSeedCode());
@@ -209,15 +187,15 @@ export function EntryFolioScreen(p: EntryProps) {
             </div>
           </div>
 
-          <div className="atlas-field">
+          <div className="field">
             <span>Тип карты</span>
-            <div className="atlas-maptype-grid">
+            <div className="pill-grid">
               {MAP_TYPES.map((mt) => (
                 <button
                   key={mt.id}
                   type="button"
                   title={mt.description}
-                  className={`atlas-pill ${p.modifiers.mapType === mt.id ? 'active' : ''}`}
+                  className={`${p.modifiers.mapType === mt.id ? 'active' : ''}`}
                   onClick={() => setMod('mapType', mt.id)}
                 >
                   {mt.name}
@@ -225,28 +203,27 @@ export function EntryFolioScreen(p: EntryProps) {
               ))}
             </div>
             {activeMapType && (
-              <div className="atlas-dossier-desc" style={{ marginTop: 4 }}>
+              <div className="lobby-note">
                 {activeMapType.description}
               </div>
             )}
           </div>
 
-          <div className="atlas-row-inline">
-            <div className="atlas-field" style={{ flex: 1 }}>
+          <div className="lobby-row">
+            <div className="field">
               <span>Соперников-ботов: <strong className="tabular">{p.botCount}</strong></span>
               <input
-                className="atlas-range"
-                type="range"
+                               type="range"
                 min={1}
                 max={7}
                 value={p.botCount}
                 onChange={(e) => p.setBotCount(Number(e.target.value))}
               />
             </div>
-            <div className="atlas-field" style={{ flex: 1 }}>
+            <div className="field">
               <span>Сложность ботов</span>
               <select
-                className="atlas-select"
+                className="select"
                 value={p.modifiers.botDifficulty}
                 onChange={(e) => setMod('botDifficulty', e.target.value as GameModifiers['botDifficulty'])}
               >
@@ -257,12 +234,12 @@ export function EntryFolioScreen(p: EntryProps) {
             </div>
           </div>
 
-          <div className="atlas-mods-panel">
-            <div className="atlas-mods-row">
-              <label className="atlas-field">
+          <div className="field-set">
+            <div className="field-grid">
+              <label className="field">
                 <span>Размер карты</span>
                 <select
-                  className="atlas-select"
+                  className="select"
                   value={p.modifiers.mapSize}
                   onChange={(e) => setMod('mapSize', e.target.value as GameModifiers['mapSize'])}
                 >
@@ -271,20 +248,20 @@ export function EntryFolioScreen(p: EntryProps) {
                   ))}
                 </select>
               </label>
-              <label className="atlas-field">
+              <label className="field">
                 <span>Уровень воды</span>
                 <select
-                  className="atlas-select"
+                  className="select"
                   value={p.modifiers.waterLevel}
                   onChange={(e) => setMod('waterLevel', e.target.value as GameModifiers['waterLevel'])}
                 >
                   {WATER_LEVELS.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                 </select>
               </label>
-              <label className="atlas-field">
+              <label className="field">
                 <span>Ресурсы</span>
                 <select
-                  className="atlas-select"
+                  className="select"
                   value={p.modifiers.resourceDensity}
                   onChange={(e) => setMod('resourceDensity', e.target.value as GameModifiers['resourceDensity'])}
                 >
@@ -292,11 +269,11 @@ export function EntryFolioScreen(p: EntryProps) {
                 </select>
               </label>
             </div>
-            <div className="atlas-mods-row">
-              <label className="atlas-field">
+            <div className="field-grid">
+              <label className="field">
                 <span>Стартовое золото</span>
                 <select
-                  className="atlas-select"
+                  className="select"
                   value={p.modifiers.startingGold}
                   onChange={(e) => setMod('startingGold', Number(e.target.value))}
                 >
@@ -305,10 +282,10 @@ export function EntryFolioScreen(p: EntryProps) {
                   <option value={200}>200 (изобилие)</option>
                 </select>
               </label>
-              <label className="atlas-field">
+              <label className="field">
                 <span>Чудеса природы</span>
                 <select
-                  className="atlas-select"
+                  className="select"
                   value={p.modifiers.naturalWonders}
                   onChange={(e) => setMod('naturalWonders', Number(e.target.value))}
                 >
@@ -319,7 +296,7 @@ export function EntryFolioScreen(p: EntryProps) {
                 </select>
               </label>
             </div>
-            <div className="atlas-checks">
+            <div className="checks">
               <label><input type="checkbox" checked={p.modifiers.ruinsEnabled} onChange={(e) => setMod('ruinsEnabled', e.target.checked)} /> Руины</label>
               <label><input type="checkbox" checked={p.modifiers.extraScout} onChange={(e) => setMod('extraScout', e.target.checked)} /> +1 разведчик</label>
               <label><input type="checkbox" checked={p.modifiers.victoryConquest} onChange={(e) => setMod('victoryConquest', e.target.checked)} /> Завоевание</label>
@@ -328,10 +305,10 @@ export function EntryFolioScreen(p: EntryProps) {
             </div>
           </div>
 
-          <div className="atlas-cta-row">
+          <div className="cta">
             <button
               type="button"
-              className="atlas-btn wax"
+              className="btn accent big grow"
               disabled={p.busy}
               onClick={() => p.onCreateRoom(true)}
             >
@@ -339,7 +316,7 @@ export function EntryFolioScreen(p: EntryProps) {
             </button>
             <button
               type="button"
-              className="atlas-btn maritime"
+              className="btn big"
               disabled={p.busy}
               onClick={() => p.onCreateRoom(false)}
             >
@@ -348,7 +325,7 @@ export function EntryFolioScreen(p: EntryProps) {
           </div>
 
           {p.entryError && (
-            <div className="atlas-error">
+            <div className="form-error">
               <Icon name="alert" size={14} /> {p.entryError}
             </div>
           )}
@@ -398,26 +375,26 @@ export function CustomLobbyScreen(p: LobbyProps) {
   const mySeat = p.lobby.seats.find((s) => s.id === p.mySeatId);
 
   return (
-    <div className="atlas-page">
-      <div className="atlas-spread">
-        <section className="atlas-folio">
-          <div className="atlas-title-row">
-            <h1 style={{ fontSize: 38 }}>Комната {p.lobby.roomId}</h1>
-            <span className="atlas-edition" style={{ color: p.connected ? '#2e6b3d' : '#9c5c19' }}>
+    <div className="lobby-page">
+      <div className="lobby-spread">
+        <section className="lobby-card">
+          <div className="lobby-title">
+            <h1>Комната {p.lobby.roomId}</h1>
+            <span className={`lobby-note ${p.connected ? 'on' : 'off'}`}>
               {p.connected ? 'В сети' : 'Подключение...'}
             </span>
           </div>
 
-          <div className="atlas-invite-bar">
+          <div className="invite">
             <span className="tabular">
               Приглашение: <strong>{p.inviteCode ?? '—'}</strong> · Зерно: <strong>{p.lobby.seed}</strong>
             </span>
-            <button type="button" className="atlas-btn secondary" style={{ minHeight: 30, padding: '3px 10px', fontSize: 12 }} onClick={p.onCopyLink}>
-              <Icon name="copy" size={12} /> Копировать ссылку
+            <button type="button" className="btn primary btn-xs" onClick={p.onCopyLink}>
+              <Icon name="copy" size={15} /> Копировать ссылку
             </button>
           </div>
 
-          <table className="atlas-table">
+          <table className="data-table">
             <thead>
               <tr><th>Участник</th><th>Держава</th><th>Тип</th><th>Статус</th></tr>
             </thead>
@@ -429,29 +406,29 @@ export function CustomLobbyScreen(p: LobbyProps) {
                     <td>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                         {s.displayName}
-                        {s.id === p.lobby.hostSeatId && <Icon name="crown" size={13} style={{ color: '#8f2c22' }} />}
+                        {s.id === p.lobby.hostSeatId && <Icon name="crown" size={13} style={{ color: 'var(--gold)' }} />}
                       </span>
                     </td>
                     <td>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         {nDef && (
-                          <span className="atlas-seal sm" style={{ background: nDef.color, borderColor: nDef.secondaryColor }}>
-                            <NationCrest nation={nDef.id} color="#f8f2e4" size={13} />
+                          <span className="seal sm" style={{ background: nDef.color }}>
+                            <NationCrest nation={nDef.id} color="#fff" size={17} />
                           </span>
                         )}
                         {nDef?.name ?? s.nation}
                       </span>
                     </td>
                     <td>{s.controller === 'bot' ? 'Бот' : 'Игрок'}</td>
-                    <td>{s.ready ? <strong style={{ color: '#2e6b3d' }}>Готов</strong> : 'Ожидает'}</td>
+                    <td>{s.ready ? <strong style={{ color: 'var(--green)' }}>Готов</strong> : 'Ожидает'}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
 
-          <div className="atlas-section-head"><span>Ваша держава</span></div>
-          <div className="atlas-nation-grid">
+          <h2>Ваша держава</h2>
+          <div className="nation-grid">
             {NATIONS.map((n) => {
               const takenByOther = p.lobby.seats.some((s) => s.id !== p.mySeatId && s.controller === 'human' && s.nation === n.id);
               const mine = mySeat?.nation === n.id;
@@ -460,26 +437,26 @@ export function CustomLobbyScreen(p: LobbyProps) {
                   key={n.id}
                   type="button"
                   disabled={takenByOther}
-                  className={`atlas-nation-btn ${mine ? 'selected' : ''}`}
+                  className={`nation-btn ${mine ? 'selected' : ''}`}
                   onClick={() => p.onSelectNation(n.id)}
                 >
-                  <span className="atlas-seal" style={{ background: n.color, borderColor: n.secondaryColor }}>
-                    <NationCrest nation={n.id} color="#f8f2e4" size={15} />
+                  <span className="seal" style={{ background: n.color }}>
+                    <NationCrest nation={n.id} color="#fff" size={21} />
                   </span>
-                  <span className="atlas-nation-name">{n.name}</span>
+                  <span>{n.name}</span>
                 </button>
               );
             })}
           </div>
         </section>
 
-        <section className="atlas-folio atlas-folio-map">
-          <div className="atlas-section-head">
-            <span>Карта: {MAP_TYPES.find((m) => m.id === mods.mapType)?.name ?? mods.mapType}</span>
+        <section className="lobby-card">
+          <div className="lobby-head">
+            <h2>Карта: {MAP_TYPES.find((m) => m.id === mods.mapType)?.name ?? mods.mapType}</h2>
             {isHost && (
               <button
                 type="button"
-                className="atlas-link-btn"
+                className="link-btn"
                 onClick={() => {
                   p.onConfig({ seed: makeSeedCode() });
                   sfx.click();
@@ -492,19 +469,19 @@ export function CustomLobbyScreen(p: LobbyProps) {
 
           {(() => {
             const mt = MAP_TYPES.find((m) => m.id === mods.mapType);
-            return mt ? <div className="atlas-dossier-desc">{mt.description}</div> : null;
+            return mt ? <div className="lobby-note">{mt.description}</div> : null;
           })()}
 
           {isHost ? (
-            <div className="atlas-mods-panel">
-              <div className="atlas-field">
+            <div className="field-set">
+              <div className="field">
                 <span>Тип карты</span>
-                <div className="atlas-maptype-grid">
+                <div className="pill-grid">
                   {MAP_TYPES.map((mt) => (
                     <button
                       key={mt.id}
                       type="button"
-                      className={`atlas-pill ${mods.mapType === mt.id ? 'active' : ''}`}
+                      className={`${mods.mapType === mt.id ? 'active' : ''}`}
                       onClick={() => p.onConfig({ modifiers: { mapType: mt.id } })}
                     >
                       {mt.name}
@@ -512,48 +489,48 @@ export function CustomLobbyScreen(p: LobbyProps) {
                   ))}
                 </div>
               </div>
-              <div className="atlas-mods-row">
-                <label className="atlas-field">
+              <div className="field-grid">
+                <label className="field">
                   <span>Боты</span>
-                  <select className="atlas-select" value={p.lobby.seats.filter((s) => s.controller === 'bot').length} onChange={(e) => p.onConfig({ botCount: Number(e.target.value) })}>
+                  <select className="select" value={p.lobby.seats.filter((s) => s.controller === 'bot').length} onChange={(e) => p.onConfig({ botCount: Number(e.target.value) })}>
                     {[0, 1, 2, 3, 4, 5, 6, 7].map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </label>
-                <label className="atlas-field">
+                <label className="field">
                   <span>Ходов</span>
-                  <select className="atlas-select" value={lobbyMaxTurns} onChange={(e) => p.onConfig({ maxTurns: Number(e.target.value) })}>
+                  <select className="select" value={lobbyMaxTurns} onChange={(e) => p.onConfig({ maxTurns: Number(e.target.value) })}>
                     <option value={60}>60</option>
                     <option value={90}>90</option>
                     <option value={120}>120</option>
                     <option value={200}>200</option>
                   </select>
                 </label>
-                <label className="atlas-field">
+                <label className="field">
                   <span>Таймер (с)</span>
-                  <input className="atlas-input" type="number" min={15} max={300} value={p.lobby.firstHalfSec} onChange={(e) => p.onConfig({ firstHalfSec: Number(e.target.value) })} />
+                  <input className="input" type="number" min={15} max={300} value={p.lobby.firstHalfSec} onChange={(e) => p.onConfig({ firstHalfSec: Number(e.target.value) })} />
                 </label>
               </div>
-              <div className="atlas-mods-row">
-                <label className="atlas-field">
+              <div className="field-grid">
+                <label className="field">
                   <span>Сложность ИИ</span>
-                  <select className="atlas-select" value={mods.botDifficulty} onChange={(e) => p.onConfig({ modifiers: { botDifficulty: e.target.value as GameModifiers['botDifficulty'] } })}>
+                  <select className="select" value={mods.botDifficulty} onChange={(e) => p.onConfig({ modifiers: { botDifficulty: e.target.value as GameModifiers['botDifficulty'] } })}>
                     {BOT_DIFFICULTIES.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                 </label>
-                <label className="atlas-field">
+                <label className="field">
                   <span>Вода</span>
-                  <select className="atlas-select" value={mods.waterLevel} onChange={(e) => p.onConfig({ modifiers: { waterLevel: e.target.value as GameModifiers['waterLevel'] } })}>
+                  <select className="select" value={mods.waterLevel} onChange={(e) => p.onConfig({ modifiers: { waterLevel: e.target.value as GameModifiers['waterLevel'] } })}>
                     {WATER_LEVELS.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                   </select>
                 </label>
-                <label className="atlas-field">
+                <label className="field">
                   <span>Ресурсы</span>
-                  <select className="atlas-select" value={mods.resourceDensity} onChange={(e) => p.onConfig({ modifiers: { resourceDensity: e.target.value as GameModifiers['resourceDensity'] } })}>
+                  <select className="select" value={mods.resourceDensity} onChange={(e) => p.onConfig({ modifiers: { resourceDensity: e.target.value as GameModifiers['resourceDensity'] } })}>
                     {RESOURCE_DENSITIES.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
                 </label>
               </div>
-              <div className="atlas-checks">
+              <div className="checks">
                 <label><input type="checkbox" checked={mods.ruinsEnabled} onChange={(e) => p.onConfig({ modifiers: { ruinsEnabled: e.target.checked } })} /> Руины</label>
                 <label><input type="checkbox" checked={mods.extraScout} onChange={(e) => p.onConfig({ modifiers: { extraScout: e.target.checked } })} /> +1 разведчик</label>
                 <label><input type="checkbox" checked={mods.victoryConquest} onChange={(e) => p.onConfig({ modifiers: { victoryConquest: e.target.checked } })} /> Завоевание</label>
@@ -562,28 +539,26 @@ export function CustomLobbyScreen(p: LobbyProps) {
               </div>
             </div>
           ) : (
-            <div className="atlas-mods-panel">
-              <div className="atlas-dossier-desc">
+            <div className="field-set">
+              <div className="lobby-note">
                 Ходов: <strong>{lobbyMaxTurns}</strong> · Таймер: <strong>{p.lobby.firstHalfSec} с</strong> · Сложность ИИ: <strong>{BOT_DIFFICULTIES.find((d) => d.id === mods.botDifficulty)?.name}</strong> · Стартовое золото: <strong>{mods.startingGold}</strong> · Чудеса природы: <strong>{mods.naturalWonders}</strong>
               </div>
             </div>
           )}
 
-          <div className="atlas-cta-row" style={{ justifyContent: 'space-between' }}>
-            <button type="button" className="atlas-btn secondary" onClick={p.onLeave}>Выйти</button>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="atlas-btn maritime" onClick={() => p.onToggleReady(!mySeat?.ready)}>
+          <div className="cta">
+            <button type="button" className="btn big" onClick={p.onLeave}>Выйти</button>
+              <button type="button" className="btn big grow" onClick={() => p.onToggleReady(!mySeat?.ready)}>
                 {mySeat?.ready ? 'Снять готовность' : 'Я готов'}
               </button>
               {isHost && (
-                <button type="button" className="atlas-btn wax" onClick={p.onStart}>
+                <button type="button" className="btn accent big grow" onClick={p.onStart}>
                   <Icon name="play" size={15} /> Начать матч
                 </button>
               )}
-            </div>
           </div>
 
-          {p.toast && <div className="atlas-toast">{p.toast}</div>}
+          {p.toast && <div className="lobby-toast">{p.toast}</div>}
         </section>
       </div>
     </div>

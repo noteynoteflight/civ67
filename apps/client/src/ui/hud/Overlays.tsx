@@ -1,6 +1,7 @@
 import { NATION_BY_ID, type NationId } from '@veka/content';
 import type { PlayerView } from '@veka/protocol';
 import type { SendCommand } from '../../state/commands';
+import { Icon } from '../Icons';
 import { GameIcon } from '../GameIcon';
 
 export const VICTORY_LABELS: Record<string, string> = {
@@ -27,7 +28,7 @@ export function Celebration({ item, onClose }: { item: CelebrationItem; onClose:
         <p>{item.detail}</p>
         {item.quote && <q>{item.quote}</q>}
       </div>
-      <button className="panel-close" onClick={onClose} aria-label="Скрыть">×</button>
+      <button className="panel-close" onClick={onClose} aria-label="Скрыть"><Icon name="close" size={16} strokeWidth={2.6} /></button>
     </div>
   );
 }
@@ -74,7 +75,7 @@ export function ResultDialog({ view, onLeave }: { view: PlayerView; onLeave: () 
     <div className="modal-backdrop">
       <div className="modal-box result">
         <div className="result-head">
-          <GameIcon name="trophy" size={56} color={won ? '#ffd95e' : '#9fb3ad'} />
+          <GameIcon name="trophy" size={56} color={won ? 'var(--gold)' : 'var(--ink-2)'} />
           <div>
             <h2>{won ? 'Победа!' : 'Партия окончена'}</h2>
             <p>{result.winners.map((id) => NATION_BY_ID[view.seats.find((s) => s.id === id)?.nation as NationId]?.name ?? id).join(', ')}: {VICTORY_LABELS[result.reason] ?? result.reason}</p>
