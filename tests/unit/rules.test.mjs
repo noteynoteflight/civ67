@@ -656,6 +656,23 @@ test('MOVE_PATH reaches far goals and auto-explore spends all moves', async () =
   assert.ok(x.seats.s1.explored.length > seen + 40);
 });
 
+test('a warrior walks three flat tiles in one turn and regains all three moves', () => {
+  let s = duel('warrior-pace');
+  const warrior = Object.values(s.units).find((u) => u.owner === 's1' && u.type === 'warrior');
+  assert.equal(warrior.moves, 3);
+  for (let i = 1; i <= 3; i++) {
+    const tile = s.tiles[`${warrior.q + i},${warrior.r}`];
+    Object.assign(tile, { terrain: 'plains', feature: undefined, resource: undefined, ruins: false, naturalWonder: undefined });
+  }
+  for (const u of Object.values(s.units)) if (u.id !== warrior.id) delete s.units[u.id];
+  for (const t of Object.values(s.tiles)) t.rivers = [];
+  const r = order(s, 's1', { type: 'MOVE_PATH', unit: warrior.id, revision: warrior.revision, to: [warrior.q + 3, warrior.r] });
+  assert.equal(r.receipt.ok, true, r.receipt.message);
+  s = r.state;
+  assert.deepEqual([s.units[warrior.id].q, s.units[warrior.id].r, s.units[warrior.id].moves], [warrior.q + 3, warrior.r, 0]);
+  assert.equal(closeTurn(s, 3000).state.units[warrior.id].moves, 3);
+});
+
 test('trade routes: limit and duplicates are checked on acceptance for both sides', () => {
   let s = duel('routes');
   for (const seat of ['s1', 's2']) s.seats[seat].techs.push('trade');

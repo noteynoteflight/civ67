@@ -838,57 +838,57 @@ export interface UnitTypeDef {
 
 export const UNIT_TYPES: Record<UnitTypeId, UnitTypeDef> = {
   settler: {
-    id: 'settler', name: 'Поселенец', cost: 48, melee: 0, ranged: 0, range: 0, moves: 3, vision: 2,
+    id: 'settler', name: 'Поселенец', cost: 48, melee: 0, ranged: 0, range: 0, moves: 4, vision: 2,
     upkeep: 0, civilian: true, naval: false, siege: false, tech: null, resource: null, coastalOnly: false,
     symbol: '⚑', upgradesTo: [], isWarriorLine: false,
   },
   scout: {
-    id: 'scout', name: 'Разведчик', cost: 24, melee: 7, ranged: 0, range: 1, moves: 4, vision: 3,
+    id: 'scout', name: 'Разведчик', cost: 24, melee: 7, ranged: 0, range: 1, moves: 5, vision: 3,
     upkeep: 1, civilian: false, naval: false, siege: false, tech: null, resource: null, coastalOnly: false,
     symbol: '➤', upgradesTo: [], isWarriorLine: false,
   },
   warrior: {
-    id: 'warrior', name: 'Воин', cost: 30, melee: 12, ranged: 0, range: 1, moves: 2, vision: 2,
+    id: 'warrior', name: 'Воин', cost: 30, melee: 12, ranged: 0, range: 1, moves: 3, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: false, tech: null, resource: null, coastalOnly: false,
     symbol: '⚔', upgradesTo: ['swordsman', 'infantry'], isWarriorLine: true,
   },
   archer: {
-    id: 'archer', name: 'Лучник', cost: 42, melee: 8, ranged: 13, range: 2, moves: 2, vision: 2,
+    id: 'archer', name: 'Лучник', cost: 42, melee: 8, ranged: 13, range: 2, moves: 3, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: false, tech: 'masonry', resource: null, coastalOnly: false,
     symbol: '➶', upgradesTo: [], isWarriorLine: false,
   },
   swordsman: {
-    id: 'swordsman', name: 'Мечник', cost: 54, melee: 18, ranged: 0, range: 1, moves: 2, vision: 2,
+    id: 'swordsman', name: 'Мечник', cost: 54, melee: 18, ranged: 0, range: 1, moves: 3, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: false, tech: 'craft', resource: 'iron', coastalOnly: false,
     symbol: '🛡', upgradesTo: ['infantry'], isWarriorLine: true,
   },
   ship: {
-    id: 'ship', name: 'Корабль', cost: 60, melee: 16, ranged: 17, range: 2, moves: 4, vision: 2,
+    id: 'ship', name: 'Корабль', cost: 60, melee: 16, ranged: 17, range: 2, moves: 5, vision: 2,
     upkeep: 2, civilian: false, naval: true, siege: false, tech: 'navigation', resource: null, coastalOnly: true,
     symbol: '⛵', upgradesTo: [], isWarriorLine: false,
   },
   cavalry: {
-    id: 'cavalry', name: 'Конница', cost: 72, melee: 23, ranged: 0, range: 1, moves: 4, vision: 2,
+    id: 'cavalry', name: 'Конница', cost: 72, melee: 23, ranged: 0, range: 1, moves: 5, vision: 2,
     upkeep: 2, civilian: false, naval: false, siege: false, tech: 'mechanics', resource: 'horses', coastalOnly: false,
     symbol: '♞', upgradesTo: ['tank'], isWarriorLine: false,
   },
   catapult: {
-    id: 'catapult', name: 'Катапульта', cost: 66, melee: 9, ranged: 18, range: 2, moves: 2, vision: 2,
+    id: 'catapult', name: 'Катапульта', cost: 66, melee: 9, ranged: 18, range: 2, moves: 3, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: true, tech: 'mechanics', resource: null, coastalOnly: false,
     symbol: '☄', upgradesTo: ['artillery'], isWarriorLine: false,
   },
   infantry: {
-    id: 'infantry', name: 'Пехота', cost: 96, melee: 32, ranged: 0, range: 1, moves: 2, vision: 2,
+    id: 'infantry', name: 'Пехота', cost: 96, melee: 32, ranged: 0, range: 1, moves: 3, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: false, tech: 'ballistics', resource: null, coastalOnly: false,
     symbol: '⛨', upgradesTo: [], isWarriorLine: true,
   },
   artillery: {
-    id: 'artillery', name: 'Артиллерия', cost: 108, melee: 15, ranged: 30, range: 3, moves: 2, vision: 2,
+    id: 'artillery', name: 'Артиллерия', cost: 108, melee: 15, ranged: 30, range: 3, moves: 3, vision: 2,
     upkeep: 1, civilian: false, naval: false, siege: true, tech: 'ballistics', resource: null, coastalOnly: false,
     symbol: '✹', upgradesTo: [], isWarriorLine: false,
   },
   tank: {
-    id: 'tank', name: 'Танк', cost: 132, melee: 40, ranged: 0, range: 1, moves: 4, vision: 2,
+    id: 'tank', name: 'Танк', cost: 132, melee: 40, ranged: 0, range: 1, moves: 5, vision: 2,
     upkeep: 2, civilian: false, naval: false, siege: false, tech: 'engine', resource: 'oil', coastalOnly: false,
     symbol: '▣', upgradesTo: [], isWarriorLine: false,
   },
