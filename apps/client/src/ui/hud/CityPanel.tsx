@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
-  BUILDINGS, BUILDING_BY_ID, CITY_PROFILES, GOLD_BUY_MULTIPLIER, MAX_QUEUE_LENGTH, POLICY_BRANCHES, PROJECTS, RESOURCES, TECH_BY_ID, UNIT_TYPES, WONDERS, WONDER_BY_ID, getBuildingDisplayName, getBuildingStats, getUnitStats,
+  BUILDINGS, BUILDING_BY_ID, CITY_PROFILES, MAX_QUEUE_LENGTH, POLICY_BRANCHES, PROJECTS, RESOURCES, TECH_BY_ID, UNIT_TYPES, WONDERS, WONDER_BY_ID, getBuildingDisplayName, getBuildingStats, getBuyPrice, getUnitStats,
   type BuildingId, type CityProfileId, type NationId, type WonderId,
 } from '@veka/content';
 import type { CityDetailView, OrderKind, PlayerView } from '@veka/protocol';
@@ -17,7 +17,6 @@ interface Option {
   effect: string;
   cost: number;
   blocked: string | null;
-  buyable: boolean;
 }
 
 const PROFILE_SHORT: Record<CityProfileId, string> = {
@@ -40,7 +39,7 @@ function buildOptions(view: PlayerView, city: CityDetailView): Option[] {
     if (st.maxHpBonus) parts.push(`+${st.maxHpBonus} здоровья города`);
     const coastal = !b.coastalOnly || city.ownedTiles.some(([q, r]) => view.tiles.find((t) => t.q === q && t.r === r)?.terrain === 'coast');
     out.push({
-      kind: 'building', id: b.id, name: st.displayName, effect: parts.join(', '), cost: b.cost, buyable: true,
+      kind: 'building', id: b.id, name: st.displayName, effect: parts.join(', '), cost: b.cost,
       blocked: tech(b.tech)
         ?? (b.requiresBuilding && !city.buildings.includes(b.requiresBuilding) ? `Сначала ${getBuildingDisplayName(b.requiresBuilding, nation).toLowerCase()}` : null)
         ?? (coastal ? null : 'Нужен город у моря'),
@@ -50,7 +49,7 @@ function buildOptions(view: PlayerView, city: CityDetailView): Option[] {
     const st = getUnitStats(u.id, nation);
     const coastal = !u.coastalOnly || city.ownedTiles.some(([q, r]) => view.tiles.find((t) => t.q === q && t.r === r)?.terrain === 'coast');
     out.push({
-      kind: 'unit', id: u.id, name: st.displayName, cost: u.cost, buyable: true,
+      kind: 'unit', id: u.id, name: st.displayName, cost: u.cost,
       effect: u.id === 'settler' ? 'Основывает новый город, забирает 1 жителя' : `Сила ${st.ranged ? `${st.melee}, стрельба ${st.ranged}` : st.melee}, ход ${st.moves}`,
       blocked: tech(u.tech)
         ?? (u.resource && (view.self.supply[u.resource]?.available ?? 0) < 1 ? `Нужен ресурс: ${RESOURCES[u.resource].name.toLowerCase()}` : null)
@@ -60,7 +59,7 @@ function buildOptions(view: PlayerView, city: CityDetailView): Option[] {
   }
   for (const w of WONDERS) {
     if (view.wondersTaken[w.id] || queued.has(`wonder:${w.id}`)) continue;
-    out.push({ kind: 'wonder', id: w.id, name: w.name, effect: `${w.effectLabel}. Чудо может построить только одна держава`, cost: w.cost, buyable: false, blocked: view.self.era < w.era ? 'Откроется в следующей эпохе' : null });
+    out.push({ kind: 'wonder', id: w.id, name: w.name, effect: `${w.effectLabel}. Чудо может построить только одна держава`, cost: w.cost, blocked: view.self.era < w.era ? 'Откроется в следующей эпохе' : null });
   }
   for (const p of PROJECTS) {
     if (city.projectsCompleted.includes(p.id) || view.self.modulesDone.includes(p.id) || queued.has(`project:${p.id}`)) continue;
@@ -69,7 +68,7 @@ function buildOptions(view: PlayerView, city: CityDetailView): Option[] {
     const missing = p.techs.find((t) => !has(t));
     const branches = POLICY_BRANCHES.filter((b) => (view.self.policies[b.id] ?? 0) >= 3).length;
     out.push({
-      kind: 'project', id: p.id, name: p.name, effect: p.effectLabel, cost: p.cost, buyable: false,
+      kind: 'project', id: p.id, name: p.name, effect: p.effectLabel, cost: p.cost,
       blocked: (missing ? tech(missing) : null)
         ?? (p.requiresSpaceport && !view.self.spaceportCityId ? 'Сначала космодром' : null)
         ?? (p.requiresBranches && branches < p.requiresBranches ? `Завершите ветки культуры: ${branches}/${p.requiresBranches}` : null),
@@ -128,9 +127,19 @@ export function CityPanel({ view, city, auto, shotMode, enemies, onAuto, onShot,
   const blocked = visible.filter((o) => o.blocked);
   const yields: [YieldKey, number][] = [['food', city.netFood], ['production', city.netProduction], ['gold', city.netGold], ['science', city.netScience], ['culture', city.netCulture]];
 
+  const buyButton = (kind: OrderKind, refId: string, price: number, label: string) => {
+    if (kind !== 'building' && kind !== 'unit') return null;
+    const missing = Math.ceil(price - view.self.gold);
+    return (
+      <button className="build-buy" disabled={locked || missing > 0} aria-label={`${label} за ${price} золота`} title={missing > 0 ? `Не хватает ${missing} золота` : label} onClick={() => { sfx.coin(); send({ type: 'BUY_ORDER', city: city.id, order: { kind, refId } }); }}>
+        <YieldIcon kind="gold" size={15} /> {price}
+      </button>
+    );
+  };
+
   const row = (o: Option) => {
     const key = `${o.kind}:${o.id}`;
-    const price = o.cost * GOLD_BUY_MULTIPLIER;
+    const price = getBuyPrice(o.cost, city.invested[key]);
     const tip = tips.get(key);
     const off = Boolean(o.blocked) || locked || full;
     const build = () => { sfx.click(); send({ type: 'QUEUE', city: city.id, action: 'add', order: { kind: o.kind, refId: o.id } }); };
@@ -147,11 +156,7 @@ export function CityPanel({ view, city, auto, shotMode, enemies, onAuto, onShot,
         {!o.blocked && (
           <span className="build-side">
             <button className="build-turns" disabled={off} tabIndex={-1} title="Построить" onClick={build}>{turnsLabel(turns(o.cost))}</button>
-            {o.buyable && (
-              <button className="build-buy" disabled={locked || view.self.gold < price} title={view.self.gold < price ? `Не хватает ${Math.ceil(price - view.self.gold)} золота` : 'Купить сразу'} onClick={() => { sfx.coin(); send({ type: 'BUY_ORDER', city: city.id, order: { kind: o.kind as 'building' | 'unit', refId: o.id } }); }}>
-                <YieldIcon kind="gold" size={15} /> {price}
-              </button>
-            )}
+            {buyButton(o.kind, o.id, price, 'Купить сразу')}
           </span>
         )}
       </div>
@@ -207,6 +212,7 @@ export function CityPanel({ view, city, auto, shotMode, enemies, onAuto, onShot,
                   {i === 0 && <span className="bar production"><span style={{ width: `${Math.min(100, (q.invested / Math.max(1, q.cost)) * 100)}%` }} /></span>}
                 </span>
                 <span className="queue-turns">{turnsLabel(q.turnsLeft)}</span>
+                {i === 0 && buyButton(q.kind, q.refId, getBuyPrice(q.cost, q.invested), 'Достроить сразу')}
                 {i > 0 && <button className="round-btn" disabled={locked} aria-label="Построить раньше" title="Раньше" onClick={() => send({ type: 'QUEUE', city: city.id, action: 'move_up', index: i })}><Icon name="arrowUp" size={14} strokeWidth={2.4} /></button>}
                 <button className="round-btn" disabled={locked} aria-label="Убрать из очереди" title="Убрать" onClick={() => send({ type: 'QUEUE', city: city.id, action: 'remove', index: i })}><Icon name="close" size={14} strokeWidth={2.4} /></button>
               </div>

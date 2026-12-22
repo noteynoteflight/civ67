@@ -350,7 +350,8 @@ export function isZoCMove(state: MatchState, unit: UnitState, from: Coord, to: C
   return adjacentEnemiesFrom.some((e) => hexDist(to, [e.q, e.r]) === 1);
 }
 
-export function findUnitPath(state: MatchState, unit: UnitState, goal: Coord, maxSteps = 24): Coord[] {
+/** Кратчайший путь до клетки. Возвращает путь целиком: отряд проходит его за несколько ходов. */
+export function findUnitPath(state: MatchState, unit: UnitState, goal: Coord): Coord[] {
   const startKey = tileKey(unit.q, unit.r);
   const goalKey = tileKey(goal[0], goal[1]);
   if (startKey === goalKey) return [];
@@ -360,10 +361,8 @@ export function findUnitPath(state: MatchState, unit: UnitState, goal: Coord, ma
   const open: { coord: Coord; cost: number }[] = [{ coord: [unit.q, unit.r], cost: 0 }];
   distMap.set(startKey, 0);
 
-  let iters = 0;
-  while (open.length > 0 && iters++ < 600) {
-    open.sort((a, b) => a.cost - b.cost);
-    const current = open.shift()!;
+  while (open.length > 0) {
+    const current = takeCheapest(open);
     const ck = tileKey(current.coord[0], current.coord[1]);
     if (ck === goalKey) break;
     if (current.cost > (distMap.get(ck) ?? Infinity)) continue;
@@ -384,11 +383,52 @@ export function findUnitPath(state: MatchState, unit: UnitState, goal: Coord, ma
   if (!prevMap.has(goalKey)) return [];
   const path: Coord[] = [];
   let cur: Coord | undefined = goal;
-  while (cur && tileKey(cur[0], cur[1]) !== startKey && path.length < maxSteps) {
+  while (cur && tileKey(cur[0], cur[1]) !== startKey) {
     path.push(cur);
     cur = prevMap.get(tileKey(cur[0], cur[1]));
   }
   return path.reverse();
+}
+
+function takeCheapest(open: { coord: Coord; cost: number }[]): { coord: Coord; cost: number } {
+  let best = 0;
+  for (let i = 1; i < open.length; i++) {
+    if (open[i]!.cost < open[best]!.cost) best = i;
+  }
+  const found = open[best]!;
+  open[best] = open[open.length - 1]!;
+  open.pop();
+  return found;
+}
+
+/** Первый шаг к ближайшим видимым руинам или к границе неизвестного. null, если разведывать нечего. */
+export function findExploreStep(state: MatchState, unit: UnitState, explored: ReadonlySet<string>): Coord | null {
+  const startKey = tileKey(unit.q, unit.r);
+  const distMap = new Map<string, number>([[startKey, 0]]);
+  const open: { coord: Coord; cost: number; first: Coord | null }[] = [{ coord: [unit.q, unit.r], cost: 0, first: null }];
+  while (open.length > 0) {
+    const current = takeCheapest(open) as (typeof open)[number];
+    const key = tileKey(current.coord[0], current.coord[1]);
+    if (current.cost > (distMap.get(key) ?? Infinity)) continue;
+    if (current.first) {
+      const interesting =
+        state.tiles[key]?.ruins ||
+        hexNeighbors(current.coord[0], current.coord[1]).some(([q, r]) => state.tiles[tileKey(q, r)] && !explored.has(tileKey(q, r)));
+      if (interesting) return current.first;
+    }
+    for (const next of hexNeighbors(current.coord[0], current.coord[1])) {
+      const nk = tileKey(next[0], next[1]);
+      if (!explored.has(nk)) continue;
+      const step = computeStepCost(state, unit, current.coord, next);
+      if (!step.legal) continue;
+      const cost = current.cost + Math.min(4, Math.max(0.5, step.cost));
+      if (cost < (distMap.get(nk) ?? Infinity)) {
+        distMap.set(nk, cost);
+        open.push({ coord: next, cost, first: current.first ?? next });
+      }
+    }
+  }
+  return null;
 }
 
 export function retreatGarrison(state: MatchState, unit: UnitState, fromCity: CityState): boolean {
@@ -459,6 +499,7 @@ export function clearRelationsOnWar(state: MatchState, a: string, b: string): vo
     truceUntilTurn: 0,
     openBordersUntilTurn: 0,
     nonAggressionUntilTurn: 0,
+    warSinceTurn: state.turn,
   };
   for (const deal of Object.values(state.deals)) {
     if (

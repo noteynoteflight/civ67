@@ -1,4 +1,5 @@
 import {
+  BOT_MIN_WAR_TURNS,
   BUILDING_BY_ID,
   POLICY_BRANCHES,
   TECHS,
@@ -7,7 +8,7 @@ import {
   type PolicyBranchId,
   type TerrainId,
 } from '@veka/content';
-import type { Command, Coord, PlayerView, TileView } from '@veka/protocol';
+import type { Command, Coord, DealView, PlayerView, TileView } from '@veka/protocol';
 
 const HEX_DIRS: readonly Coord[] = [
   [1, 0],
@@ -45,7 +46,45 @@ export function getBotPersona(seed: string, seatId: string): BotPersona {
  * Computes the next legal command for a bot given ONLY its fog-filtered PlayerView.
  * Never accesses hidden map or server internals.
  */
-export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter: number): Command | null {
+export function planBotAction(
+  view: PlayerView,
+  persona: BotPersona,
+  cmdCounter: number,
+  rejected: ReadonlySet<string> = NOTHING_REJECTED,
+): Command | null {
+  const command = chooseAction(view, persona, cmdCounter, rejected);
+  // Сервер уже отказал в этом приказе: лучше закончить ход, чем повторять его до конца таймера
+  if (command && rejected.has(botActionKey(command))) {
+    return { id: `bot-${view.mySeatId}-t${view.turn}-ready-${cmdCounter}`, turn: view.turn, type: 'READY', value: true };
+  }
+  return command;
+}
+
+const NOTHING_REJECTED: ReadonlySet<string> = new Set();
+
+/** Ключ приказа без номера и версии отряда: по нему бот помнит отказы сервера в течение хода. */
+export function botActionKey(command: Command): string {
+  switch (command.type) {
+    case 'IMPROVE':
+      return `IMPROVE:${command.to[0]},${command.to[1]}`;
+    case 'QUEUE':
+    case 'CITY_SHOT':
+      return `${command.type}:${command.city}`;
+    case 'MOVE':
+    case 'ATTACK':
+    case 'FOUND':
+    case 'SKIP':
+    case 'FORTIFY':
+    case 'PROMOTE':
+      return `UNIT:${command.unit}`;
+    case 'DEAL':
+      return `DEAL:${command.dealId ?? ''}`;
+    default:
+      return command.type;
+  }
+}
+
+function chooseAction(view: PlayerView, persona: BotPersona, cmdCounter: number, rejected: ReadonlySet<string>): Command | null {
   if (view.phase !== 'active' || !view.self.alive || view.self.ready) return null;
 
   const cid = (tag: string) => `bot-${view.mySeatId}-t${view.turn}-${tag}-${cmdCounter}`;
@@ -106,17 +145,14 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
   // 4. Accept reasonable incoming peace or balanced exchange deals
   for (const deal of view.deals) {
     if (deal.state !== 'pending' || deal.toSeat !== view.mySeatId) continue;
-    if (deal.kind === 'open_borders' || deal.kind === 'non_aggression' || deal.kind === 'peace') {
-      return { id: cid('deal-acc'), turn: view.turn, type: 'DEAL', action: 'accept', dealId: deal.id };
-    }
-    if (deal.kind === 'exchange' && !deal.wantGold && !deal.wantResource) {
-      return { id: cid('deal-acc'), turn: view.turn, type: 'DEAL', action: 'accept', dealId: deal.id };
-    }
+    if (rejected.has(`DEAL:${deal.id}`)) continue;
+    const action = acceptsDeal(view, persona, deal) ? 'accept' : 'reject';
+    return { id: cid('deal'), turn: view.turn, type: 'DEAL', action, dealId: deal.id };
   }
 
   // 4b. Claim ready promotions on units
   for (const u of view.units) {
-    if (u.owner === view.mySeatId && u.promotionsReady > 0) {
+    if (u.owner === view.mySeatId && u.promotionsReady > 0 && !rejected.has(`UNIT:${u.id}`)) {
       const promo = u.hp < 60 ? 'instant_heal' : persona === 'conqueror' ? 'assault' : 'entrench';
       return { id: cid('promo'), turn: view.turn, type: 'PROMOTE', unit: u.id, revision: u.revision, promotion: promo };
     }
@@ -125,6 +161,7 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
   // 5. Improve owned resource or tile if gold allows
   const impCost = (view.self.policies.citizenship ?? 0) >= 2 ? 14 : 18;
   if (view.self.gold >= impCost + 15) {
+    const occupiedByOthers = new Set(view.units.filter((u) => u.owner !== view.mySeatId).map((u) => tileKey(u.q, u.r)));
     for (const city of view.cities) {
       for (const [oq, or] of city.ownedTiles) {
         if (oq === city.q && or === city.r) continue;
@@ -132,6 +169,7 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
         if (!t || !t.terrain || t.improvement) continue;
         const def = TERRAINS[t.terrain as TerrainId];
         if (!def || !def.improvement) continue;
+        if (occupiedByOthers.has(tileKey(oq, or)) || rejected.has(`IMPROVE:${oq},${or}`)) continue;
         if (t.resource || view.self.gold >= impCost + 40) {
           return { id: cid('imp'), turn: view.turn, type: 'IMPROVE', to: [oq, or], kind: 'improvement' };
         }
@@ -142,9 +180,10 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
   // 6. Queue city production if empty
   const myUnits = view.units.filter((u) => u.owner === view.mySeatId);
   const mySettlers = myUnits.filter((u) => u.type === 'settler').length;
+  const projectsInWork = new Set(view.cities.flatMap((c) => c.queue.filter((q) => q.kind === 'project').map((q) => q.refId)));
   const targetCities = view.self.course === 'expansion' ? 5 : 4;
   for (const city of view.cities) {
-    if (city.queue.length > 0) continue;
+    if (city.queue.length > 0 || rejected.has(`QUEUE:${city.id}`)) continue;
     // Build settler early if under target
     if (
       view.turn < Math.floor(view.maxTurns * 0.55) &&
@@ -181,11 +220,11 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
       };
     }
     // Victory projects
-    if (view.self.techs.includes('rocketry') && !view.self.spaceportCityId) {
+    if (view.self.techs.includes('rocketry') && !view.self.spaceportCityId && !projectsInWork.has('spaceport')) {
       return { id: cid('q-sp'), turn: view.turn, type: 'QUEUE', city: city.id, action: 'add', order: { kind: 'project', refId: 'spaceport' } };
     }
     if (view.self.spaceportCityId && view.self.techs.includes('computing')) {
-      const mod = ['module_engine', 'module_habitat', 'module_nav'].find((m) => !view.self.modulesDone.includes(m));
+      const mod = ['module_engine', 'module_habitat', 'module_nav'].find((m) => !view.self.modulesDone.includes(m) && !projectsInWork.has(m));
       if (mod) {
         return { id: cid('q-mod'), turn: view.turn, type: 'QUEUE', city: city.id, action: 'add', order: { kind: 'project', refId: mod } };
       }
@@ -205,7 +244,7 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
     return seat?.relation === 'war';
   });
   for (const city of view.cities) {
-    if (!city.canShoot) continue;
+    if (!city.canShoot || rejected.has(`CITY_SHOT:${city.id}`)) continue;
     const target = enemyUnits.find((eu) => hexDist([city.q, city.r], [eu.q, eu.r]) <= 2);
     if (target) {
       return {
@@ -234,7 +273,7 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
   }
 
   // 9. Act with movable units
-  const movable = myUnits.filter((u) => !u.skipped && u.moves > 0);
+  const movable = myUnits.filter((u) => !u.skipped && u.moves > 0 && !rejected.has(`UNIT:${u.id}`));
   const allKnownCities = view.tiles.filter((t) => t.city).map((t) => ({ q: t.q, r: t.r, owner: t.city!.owner, id: t.city!.id }));
 
   for (const unit of movable) {
@@ -320,6 +359,33 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
 
   // 10. Ready up
   return { id: cid('ready'), turn: view.turn, type: 'READY', value: true };
+}
+
+function acceptsDeal(view: PlayerView, persona: BotPersona, deal: DealView): boolean {
+  switch (deal.kind) {
+    case 'peace': {
+      // Нападение не заканчивается миром на следующий же ход, а побеждающий бот продолжает войну
+      const enemy = view.seats.find((s) => s.id === deal.fromSeat);
+      if (!enemy || enemy.warTurns < BOT_MIN_WAR_TURNS) return false;
+      const threat = armyStrength(view, deal.fromSeat);
+      return threat === 0 || armyStrength(view, view.mySeatId) < threat * 1.3 || enemy.warTurns >= BOT_MIN_WAR_TURNS * 4;
+    }
+    case 'non_aggression':
+      return persona !== 'conqueror';
+    case 'open_borders':
+      return true;
+    case 'exchange':
+      return !deal.wantGold && !deal.wantResource;
+    default:
+      return false;
+  }
+}
+
+/** Сила видимых боевых отрядов державы с учётом здоровья. */
+function armyStrength(view: PlayerView, seatId: string): number {
+  return view.units
+    .filter((u) => u.owner === seatId && !u.civilian)
+    .reduce((sum, u) => sum + (Math.max(u.melee, u.ranged) * u.hp) / 100, 0);
 }
 
 function pickMoveStep(

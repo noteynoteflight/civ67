@@ -169,6 +169,8 @@ export interface RelationState {
   truceUntilTurn: number;
   openBordersUntilTurn: number;
   nonAggressionUntilTurn: number;
+  /** Ход, на котором началась текущая война. */
+  warSinceTurn?: number;
 }
 
 export interface MatchConfig {

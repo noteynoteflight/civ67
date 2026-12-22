@@ -1,9 +1,9 @@
-export const RULES_VERSION = 2 as const;
-export const MAX_TURNS = 120 as const;
+export const RULES_VERSION = 3 as const;
+export const MAX_TURNS = 90 as const;
 export const DEFAULT_TURN_DURATIONS: readonly number[] = [
-  ...Array<number>(40).fill(45),
-  ...Array<number>(40).fill(60),
-  ...Array<number>(40).fill(90),
+  ...Array<number>(30).fill(45),
+  ...Array<number>(30).fill(60),
+  ...Array<number>(30).fill(90),
 ];
 export const ATTACK_COOLDOWN_MS = 5000 as const;
 export const MIN_CITY_DISTANCE = 4 as const;
@@ -18,10 +18,27 @@ export const DISCOUNTED_IMPROVEMENT_COST = 14 as const;
 export const BUY_TILE_COST = 24 as const;
 export const BORDER_CULTURE_STEP = 12 as const;
 export const MAX_QUEUE_LENGTH = 5 as const;
+export const BASE_TRADE_ROUTES = 2 as const;
 export const GOLDEN_AGE_BASE_COST = 120 as const;
 export const GOLDEN_AGE_STEP_COST = 80 as const;
 export const GOLDEN_AGE_DURATION = 10 as const;
 export const GOLD_BUY_MULTIPLIER = 3 as const;
+export const UPGRADE_GOLD_MULTIPLIER = 2 as const;
+/** «Экспансия»: с чем начинает новый город и сколько счастья даёт каждый город после первого. */
+export const EXPANSION_START_PRODUCTION = 18 as const;
+export const EXPANSION_START_POPULATION = 2 as const;
+export const EXPANSION_HAPPINESS_MAX = 3 as const;
+/** Бот не обсуждает мир раньше этого числа ходов войны. */
+export const BOT_MIN_WAR_TURNS = 5 as const;
+
+/** Цена покупки за золото: платится только недостающее производство. */
+export function getBuyPrice(cost: number, invested = 0): number {
+  return Math.ceil(Math.max(0, cost - invested) * GOLD_BUY_MULTIPLIER);
+}
+
+export function getUpgradePrice(fromCost: number, toCost: number): number {
+  return Math.max(0, toCost - fromCost) * UPGRADE_GOLD_MULTIPLIER;
+}
 
 export const PROMOTION_XP_THRESHOLDS: readonly number[] = [10, 25, 45, 70, 100];
 
@@ -791,7 +808,7 @@ export const PROJECTS: readonly ProjectDef[] = [
   { id: 'module_engine', name: 'Двигатель корабля', cost: 90, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 1/3 для научной победы' },
   { id: 'module_habitat', name: 'Жилой модуль', cost: 90, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 2/3 для научной победы' },
   { id: 'module_nav', name: 'Навигация корабля', cost: 90, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 3/3 для научной победы' },
-  { id: 'world_fair', name: 'Всемирная выставка', cost: 195, techs: ['comms'], requiresBranches: 2, effectLabel: 'Культурная победа' },
+  { id: 'world_fair', name: 'Всемирная выставка', cost: 245, techs: ['comms'], requiresBranches: 2, effectLabel: 'Культурная победа' },
 ];
 
 export const PROJECT_BY_ID: Record<ProjectId, ProjectDef> = Object.fromEntries(
@@ -976,7 +993,7 @@ export const COURSES: Record<CourseId, { id: CourseId; name: string; description
   expansion: {
     id: 'expansion',
     name: 'Экспансия',
-    description: '+35% производства поселенцев и 18 стартового производства новым городам',
+    description: '+35% производства поселенцев. Новые города начинают с 2 жителями и 18 производства. +1 счастья за каждый город после первого, до 3',
   },
 };
 

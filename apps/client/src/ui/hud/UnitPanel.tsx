@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { NATION_BY_ID, PROMOTIONS, UNIT_TYPES, type NationId, type PromotionId, type UnitTypeId } from '@veka/content';
+import { NATION_BY_ID, PROMOTIONS, UNIT_TYPES, getUpgradePrice, type NationId, type PromotionId, type UnitTypeId } from '@veka/content';
 import type { Coord, PlayerView, UnitView } from '@veka/protocol';
 import type { SendCommand } from '../../state/commands';
 import { Icon } from '../Icons';
@@ -55,6 +55,7 @@ export function UnitPanel({ view, unit, moveMode, route, sleeping, settle, siteF
   const seat = view.seats.find((s) => s.id === unit.owner);
   const nation = NATION_BY_ID[seat?.nation as NationId];
   const def = UNIT_TYPES[unit.type as UnitTypeId];
+  const lasting = unit.promotions.filter((p) => p !== 'instant_heal');
   const upgrades = own ? def.upgradesTo.filter((t) => { const d = UNIT_TYPES[t]; return !d.tech || view.self.techs.includes(d.tech); }) : [];
   const locked = view.self.ready || view.phase !== 'active';
   const status = !own ? (seat?.relation === 'war' ? 'Враг' : 'Нейтральный отряд')
@@ -99,7 +100,7 @@ export function UnitPanel({ view, unit, moveMode, route, sleeping, settle, siteF
             {!unit.civilian && own && <span data-tip="Опыт до следующего повышения"><GameIcon name="promote" size={16} color="var(--gold)" /> {unit.xp}{unit.nextPromoXp > 0 ? `/${unit.nextPromoXp}` : ''}</span>}
           </div>
           {unit.supplyPenalty && <p className="warn-text">Не хватает ресурса: сила снижена на 25%</p>}
-          {unit.promotions.length > 0 && <p className="muted">{unit.promotions.map((p) => PROMOTIONS[p as PromotionId]?.name ?? p).join(', ')}</p>}
+          {lasting.length > 0 && <p className="muted">{lasting.map((p) => PROMOTIONS[p as PromotionId]?.name ?? p).join(', ')}</p>}
         </div>
         {own && (
           <div className="unit-actions">
@@ -114,7 +115,9 @@ export function UnitPanel({ view, unit, moveMode, route, sleeping, settle, siteF
             {unit.civilian && <Action icon="sleep" label={sleeping ? 'Разбудить' : 'Спать'} hotkey="F" active={sleeping} tip="Не напоминать об отряде, пока вы его не разбудите" onClick={actions.sleep} />}
             <Action icon="skip" label="Пропуск" disabled={locked || unit.moves <= 0} tip="Ничего не делать в этот ход. Клавиша Пробел" onClick={actions.skip} />
             {upgrades.map((t) => {
-              return <Action key={t} icon="upgrade" label={UNIT_TYPES[t].name} hotkey="U" tone="gold" disabled={locked} tip={`Перевооружить в отряд «${UNIT_TYPES[t].name}» за золото`} onClick={() => actions.upgrade(t)} />;
+              const price = getUpgradePrice(def.cost, UNIT_TYPES[t].cost);
+              const poor = view.self.gold < price;
+              return <Action key={t} icon="upgrade" label={`${UNIT_TYPES[t].name}, ${price} зол.`} hotkey="U" tone="gold" disabled={locked || poor} tip={poor ? `Не хватает ${Math.ceil(price - view.self.gold)} золота` : `Перевооружить в отряд «${UNIT_TYPES[t].name}» на своей земле`} onClick={() => actions.upgrade(t)} />;
             })}
             <Action
               icon="disband"

@@ -1,5 +1,6 @@
 import {
   ATTACK_COOLDOWN_MS,
+  BASE_TRADE_ROUTES,
   BORDER_CULTURE_STEP,
   BUILDING_BY_ID,
   DEFAULT_TURN_DURATIONS,
@@ -8,7 +9,8 @@ import {
   GOLDEN_AGE_BASE_COST,
   GOLDEN_AGE_DURATION,
   GOLDEN_AGE_STEP_COST,
-  GOLD_BUY_MULTIPLIER,
+  EXPANSION_START_POPULATION,
+  EXPANSION_START_PRODUCTION,
   IMPROVEMENT_COST,
   MAX_QUEUE_LENGTH,
   MAX_TURNS,
@@ -26,8 +28,10 @@ import {
   TERRAINS,
   UNIT_TYPES,
   WONDER_BY_ID,
+  getBuyPrice,
   getBuyTileCost,
   getUnitDisplayName,
+  getUpgradePrice,
   type BuildingId,
   type EraId,
   type GreatPersonId,
@@ -48,6 +52,7 @@ import {
   findCityAt,
   findCivilianUnitAt,
   findCombatUnitAt,
+  findExploreStep,
   findUnitPath,
   findUnitsAt,
   getCityStrength,
@@ -1049,8 +1054,15 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
         [winner.city.q, winner.city.r],
       ),
     );
-    for (let i = 1; i < entries.length; i++) {
-      refundWonder(state, entries[i]!.city, wId);
+    // Все, кто ещё строил это чудо, сразу получают половину вложенного и сообщение
+    for (const city of Object.values(state.cities)) {
+      if (city.id === winner.city.id) continue;
+      const queued = city.queue.some((q) => q.kind === 'wonder' && q.refId === wId);
+      if (!queued && !((city.productionByOrder[`wonder:${wId}`] ?? 0) > 0)) continue;
+      const refund = refundWonder(state, city, wId);
+      events.push(
+        pushFeed(state, 'city', `${city.name}: чудо «${WONDER_BY_ID[wId].name}» уже построил другой город, возвращено ${refund} пр.`, [city.q, city.r], [city.owner]),
+      );
     }
   }
 
@@ -1078,39 +1090,28 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
     u.movedThisTurn = false;
     u.attackedThisTurn = false;
 
-    // Auto-explore one smart step toward hidden fog or nearby ruins
+    // Авторазведка идёт весь запас хода: к руинам или к ближайшей неизвестной клетке
     if (u.autoExplore && state.seats[u.owner]?.alive) {
       const seat = state.seats[u.owner]!;
-      const exploredSet = new Set(seat.explored);
-      let bestTile: [number, number] | null = null;
-      let bestScore = -9999;
-      for (const [nq, nr] of hexNeighbors(u.q, u.r)) {
-        const step = computeStepCost(state, u, [u.q, u.r], [nq, nr]);
-        if (!step.legal) continue;
-        const nt = state.tiles[tileKey(nq, nr)];
-        if (!nt) continue;
-        let sc = nt.ruins ? 50 : 0;
-        for (const [aq, ar] of hexNeighbors(nq, nr)) {
-          const ak = tileKey(aq, ar);
-          if (state.tiles[ak] && !exploredSet.has(ak)) sc += 3;
+      const maxMoves = getUnitMaxMoves(state, u);
+      while (u.moves > 0) {
+        const next = findExploreStep(state, u, new Set(seat.explored));
+        if (!next) {
+          u.autoExplore = false;
+          break;
         }
-        sc += ((nq * 7 + nr * 13 + state.turn) % 3) * 0.1;
-        if (sc > bestScore) {
-          bestScore = sc;
-          bestTile = [nq, nr];
-        }
-      }
-      if (bestTile) {
-        u.q = bestTile[0];
-        u.r = bestTile[1];
-        u.moves = Math.max(0, u.moves - 1);
+        const step = computeStepCost(state, u, [u.q, u.r], next);
+        if (u.moves < step.cost && !(u.moves >= maxMoves - 1e-6 && maxMoves < step.cost)) break;
+        const zocStop = isZoCMove(state, u, [u.q, u.r], next);
+        u.q = next[0];
+        u.r = next[1];
+        u.moves = zocStop ? 0 : Math.max(0, floorCents(u.moves - step.cost));
         u.revision += 1;
+        if (step.embark) u.embarked = true;
+        if (step.disembark) u.embarked = false;
         const landTile = state.tiles[tileKey(u.q, u.r)];
-        if (landTile?.ruins) {
-          triggerRuins(state, seat, u, landTile, events);
-        }
-      } else {
-        u.autoExplore = false;
+        if (landTile?.ruins) triggerRuins(state, seat, u, landTile, events);
+        pushVisibilityEvents(state, events, refreshVisibilityAndContacts(state));
       }
     }
   }
@@ -1159,13 +1160,14 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
   return { state, events };
 }
 
-function refundWonder(state: MatchState, city: CityState, wonderId: WonderId): void {
+function refundWonder(state: MatchState, city: CityState, wonderId: WonderId): number {
   const key = `wonder:${wonderId}`;
   const invested = city.productionByOrder[key] ?? 0;
-  city.productionByOrder['bonus:start'] =
-    (city.productionByOrder['bonus:start'] ?? 0) + floorCents(invested * 0.5);
+  const refund = floorCents(invested * 0.5);
+  city.productionByOrder['bonus:start'] = (city.productionByOrder['bonus:start'] ?? 0) + refund;
   city.productionByOrder[key] = 0;
   city.queue = city.queue.filter((q) => !(q.kind === 'wonder' && q.refId === wonderId));
+  return refund;
 }
 
 function findSpawnTileForUnit(state: MatchState, city: CityState, type: UnitTypeId): [number, number] | null {
@@ -1626,11 +1628,9 @@ export function applyCommand(
       const promoDef = PROMOTIONS[command.promotion];
       if (!promoDef) return fail(state, currentSeat, command, 'INVALID_COMMAND', 'Неизвестное повышение');
       unit.promotionsReady -= 1;
-      if (command.promotion === 'instant_heal') {
-        unit.hp = Math.min(100, unit.hp + 50);
-      } else {
-        unit.promotions.push(command.promotion);
-      }
+      // Лечение тоже тратит уровень, иначе тот же порог опыта выдавал бы его снова
+      unit.promotions.push(command.promotion);
+      if (command.promotion === 'instant_heal') unit.hp = Math.min(100, unit.hp + 50);
       unit.revision += 1;
       events.push(pushFeed(state, 'system', `${getUnitDisplayName(unit.type, currentSeat.nation)} получил повышение: «${promoDef.name}».`, [unit.q, unit.r], [actorId]));
       const receipt = makeReceipt(state, currentSeat, command, true);
@@ -1716,11 +1716,12 @@ export function applyCommand(
       if (command.order.kind !== 'building' && command.order.kind !== 'unit') {
         return fail(state, currentSeat, command, 'INVALID_COMMAND', 'За золото покупаются только здания и отряды');
       }
-      const err = validateQueueOrder(state, currentSeat, city, command.order.kind, command.order.refId);
+      const err = validateQueueOrder(state, currentSeat, city, command.order.kind, command.order.refId, true);
       if (err) return fail(state, currentSeat, command, err.code, err.message);
       const meta = getOrderCostAndName(currentSeat, command.order.kind, command.order.refId);
       if (!meta) return fail(state, currentSeat, command, 'INVALID_COMMAND', 'Неизвестный объект');
-      const goldCost = meta.cost * GOLD_BUY_MULTIPLIER;
+      const orderKey = `${command.order.kind}:${command.order.refId}`;
+      const goldCost = getBuyPrice(meta.cost, city.productionByOrder[orderKey] ?? 0);
       if (currentSeat.gold < goldCost) {
         return fail(state, currentSeat, command, 'NO_FUNDS', `Нужно ${goldCost} золота`);
       }
@@ -1733,6 +1734,7 @@ export function applyCommand(
           city.hp += 40;
         }
         city.queue = city.queue.filter((q) => !(q.kind === 'building' && q.refId === bId));
+        city.productionByOrder[orderKey] = 0;
         currentSeat.gold = floorCents(currentSeat.gold - goldCost);
         events.push(pushFeed(state, 'city', `${city.name}: куплено «${meta.name}» за ${goldCost} зол.`, [city.q, city.r], [actorId]));
       } else {
@@ -1745,6 +1747,10 @@ export function applyCommand(
           assignWorkersForCity(state, city);
         }
         createUnit(state, actorId, uType, spawnTile[0], spawnTile[1]);
+        // Покупка завершает начатый заказ: вложенное производство учтено в цене
+        const queued = city.queue.findIndex((q) => q.kind === 'unit' && q.refId === uType);
+        if (queued >= 0 && (city.productionByOrder[orderKey] ?? 0) > 0) city.queue.splice(queued, 1);
+        city.productionByOrder[orderKey] = 0;
         currentSeat.gold = floorCents(currentSeat.gold - goldCost);
         events.push(pushFeed(state, 'city', `${city.name}: нанят «${meta.name}» за ${goldCost} зол.`, [city.q, city.r], [actorId]));
       }
@@ -1769,7 +1775,7 @@ export function applyCommand(
       const tile = state.tiles[tileKey(unit.q, unit.r)];
       const onOwn = tile?.ownerCity ? state.cities[tile.ownerCity]?.owner === actorId : false;
       if (!onOwn) return fail(state, currentSeat, command, 'INVALID_COMMAND', 'Только на своей земле');
-      const cost = Math.max(0, nextDef.cost - curDef.cost);
+      const cost = getUpgradePrice(curDef.cost, nextDef.cost);
       if (currentSeat.gold < cost) return fail(state, currentSeat, command, 'NO_FUNDS', 'Недостаточно золота');
       if (nextDef.resource) {
         const { supply } = getSeatResources(state, actorId);
@@ -1794,9 +1800,13 @@ export function applyCommand(
       if (unit.revision !== command.revision) return fail(state, currentSeat, command, 'STALE', 'Отряд изменился');
       const check = canFoundCityAt(state, actorId, unit.q, unit.r);
       if (!check.ok) return fail(state, currentSeat, command, 'CANNOT_FOUND', check.reason);
-      const startProd = currentSeat.course === 'expansion' ? 18 : 0;
+      const expansion = currentSeat.course === 'expansion';
       const name = nextCityName(state, currentSeat);
-      createCity(state, actorId, unit.q, unit.r, false, name, startProd);
+      const founded = createCity(state, actorId, unit.q, unit.r, false, name, expansion ? EXPANSION_START_PRODUCTION : 0);
+      if (expansion) {
+        founded.population = EXPANSION_START_POPULATION;
+        assignWorkersForCity(state, founded);
+      }
       delete state.units[unit.id];
       checkGreatPeople(state, events);
       pushVisibilityEvents(state, events, refreshVisibilityAndContacts(state));
@@ -2044,15 +2054,8 @@ export function applyCommand(
         if (activeOffers >= 3) return fail(state, currentSeat, command, 'DEAL_LIMIT', 'Лимит 3 предложений');
         if (command.kind === 'trade_route') {
           if (!currentSeat.techs.includes('trade')) return fail(state, currentSeat, command, 'REQUIREMENT_NOT_MET', 'Нужна Торговля');
-          if (getActiveTradeRoutesForSeat(state, actorId) >= getMaxTradeRoutesForSeat(currentSeat)) {
-            return fail(state, currentSeat, command, 'DEAL_LIMIT', 'Лимит торговых маршрутов');
-          }
-          const fc = command.fromCity ? state.cities[command.fromCity] : undefined;
-          const tc = command.toCity ? state.cities[command.toCity] : undefined;
-          if (!fc || !tc || fc.owner !== actorId || tc.owner !== command.targetSeat) {
-            return fail(state, currentSeat, command, 'INVALID_COMMAND', 'Выберите города');
-          }
-          if (hexDist([fc.q, fc.r], [tc.q, tc.r]) > 12) return fail(state, currentSeat, command, 'OUT_OF_RANGE', 'Дистанция > 12');
+          const problem = tradeRouteProblem(state, currentSeat, target, command.fromCity, command.toCity);
+          if (problem) return fail(state, currentSeat, command, problem.code, problem.message);
         }
         const dealId = nextId(state, 'd');
         state.deals[dealId] = {
@@ -2088,6 +2091,10 @@ export function applyCommand(
         const fromSeat = state.seats[deal.fromSeat]!;
         const toSeat = state.seats[deal.toSeat]!;
 
+        if (deal.kind === 'trade_route') {
+          const problem = tradeRouteProblem(state, fromSeat, toSeat, deal.fromCity, deal.toCity);
+          if (problem) return fail(state, currentSeat, command, problem.code, problem.message);
+        }
         if (deal.giveGold && fromSeat.gold < deal.giveGold) return fail(state, currentSeat, command, 'NO_FUNDS', 'У партнёра нет золота');
         if (deal.wantGold && toSeat.gold < deal.wantGold) return fail(state, currentSeat, command, 'NO_FUNDS', 'Недостаточно золота');
 
@@ -2143,6 +2150,37 @@ export function applyCommand(
   }
 }
 
+/** Проверяется и при предложении, и при согласии: за это время лимит мог закончиться. */
+function tradeRouteProblem(
+  state: MatchState,
+  from: SeatState,
+  to: SeatState,
+  fromCityId: string | undefined,
+  toCityId: string | undefined,
+): { code: ErrorCode; message: string } | null {
+  const fc = fromCityId ? state.cities[fromCityId] : undefined;
+  const tc = toCityId ? state.cities[toCityId] : undefined;
+  if (!fc || !tc || fc.owner !== from.id || tc.owner !== to.id) return { code: 'INVALID_COMMAND', message: 'Выберите города' };
+  if (getRelation(state, from.id, to.id).status === 'war') return { code: 'INVALID_COMMAND', message: 'Во время войны торговли нет' };
+  if (hexDist([fc.q, fc.r], [tc.q, tc.r]) > 12) return { code: 'OUT_OF_RANGE', message: 'Дистанция > 12' };
+  const duplicate = Object.values(state.deals).some(
+    (d) =>
+      d.kind === 'trade_route' &&
+      d.state === 'active' &&
+      ((d.fromCity === fc.id && d.toCity === tc.id) || (d.fromCity === tc.id && d.toCity === fc.id)),
+  );
+  if (duplicate) return { code: 'DEAL_LIMIT', message: 'Между этими городами уже есть маршрут' };
+  // Партнёр может принять маршрут и без своей «Торговли», но не больше базового лимита
+  const limits: [SeatState, number][] = [
+    [from, getMaxTradeRoutesForSeat(from)],
+    [to, Math.max(BASE_TRADE_ROUTES, getMaxTradeRoutesForSeat(to))],
+  ];
+  for (const [seat, max] of limits) {
+    if (getActiveTradeRoutesForSeat(state, seat.id) >= max) return { code: 'DEAL_LIMIT', message: 'Лимит торговых маршрутов' };
+  }
+  return null;
+}
+
 function hasFreeResource(state: MatchState, seatId: string, res: ResourceId): boolean {
   const { luxuries, supply } = getSeatResources(state, seatId);
   if (supply[res]) return supply[res]!.available >= 1;
@@ -2155,12 +2193,13 @@ function validateQueueOrder(
   city: CityState,
   kind: 'building' | 'unit' | 'wonder' | 'project',
   refId: string,
+  buying = false,
 ): { code: ErrorCode; message: string } | null {
   if (kind === 'building') {
     const def = BUILDING_BY_ID[refId as BuildingId];
     if (!def) return { code: 'INVALID_COMMAND', message: 'Неизвестное здание' };
     if (city.buildings.includes(def.id)) return { code: 'ALREADY_BUILT', message: 'Уже построено' };
-    if (city.queue.some((q) => q.kind === 'building' && q.refId === def.id)) return { code: 'ALREADY_BUILT', message: 'Уже в очереди' };
+    if (!buying && city.queue.some((q) => q.kind === 'building' && q.refId === def.id)) return { code: 'ALREADY_BUILT', message: 'Уже в очереди' };
     if (def.tech && !seat.techs.includes(def.tech)) return { code: 'REQUIREMENT_NOT_MET', message: 'Нужна технология' };
     if (def.requiresBuilding && !city.buildings.includes(def.requiresBuilding)) return { code: 'REQUIREMENT_NOT_MET', message: 'Нужно предыдущее здание' };
     if (def.coastalOnly && !isCoastalCity(state, city.q, city.r)) return { code: 'REQUIREMENT_NOT_MET', message: 'Нужно побережье' };
@@ -2201,6 +2240,10 @@ function validateQueueOrder(
     if (def.id.startsWith('module_') && seat.modulesDone.includes(def.id)) {
       return { code: 'ALREADY_BUILT', message: 'Модуль уже готов' };
     }
+    const builder = Object.values(state.cities).find(
+      (c) => c.owner === seat.id && c.queue.some((q) => q.kind === 'project' && q.refId === def.id),
+    );
+    if (builder) return { code: 'ALREADY_BUILT', message: `Уже строится: ${builder.name}` };
     return null;
   }
   return { code: 'INVALID_COMMAND', message: 'Неверный тип заказа' };

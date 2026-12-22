@@ -246,6 +246,7 @@ button.res:hover { background: var(--soft); }
 .queue-row .bar { background: #cfdad4; }
 .queue-row .round-btn { width: 36px; height: 36px; background: #fff; }
 .queue-turns { font-weight: 700; white-space: nowrap; }
+.queue-row .build-buy { padding: 0 11px; min-height: 36px; white-space: nowrap; }
 .queue-empty { padding: 13px 16px; border-radius: 20px; background: var(--amber-soft); font-size: 14px; }
 .build-head { display: flex; justify-content: space-between; align-items: baseline; }
 .build-icon { width: 50px; height: 50px; flex: none; display: grid; place-items: center; border-radius: 15px; background: #fff; }
