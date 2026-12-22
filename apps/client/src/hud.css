@@ -402,7 +402,8 @@ button.res:hover { background: var(--soft); }
   .nav-btn em { margin-left: auto; }
   .advisor, .notices { width: min(290px, calc(100cqw - 20px)); }
   .advisor { top: 122px; left: 10px; }
-  .notices { top: 178px; right: 10px; }
+  .notices { top: 122px; right: 10px; }
+  .advisor ~ .notices { top: 178px; }
   .notice:nth-child(n + 3) { display: none; }
   .journal { top: 68px; right: 10px; left: 10px; bottom: 10px; z-index: 6; width: auto; }
   .banners { top: 124px; width: calc(100cqw - 20px); }
