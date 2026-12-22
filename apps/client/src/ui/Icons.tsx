@@ -57,6 +57,8 @@ export type IconName =
   | 'journal'
   | 'road'
   | 'buy'
+  | 'menu'
+  | 'arrowRight'
   | 'chevronLeft'
   | 'chevronRight'
   | 'landmark';
@@ -446,6 +448,10 @@ function renderIconPath(name: IconName) {
       );
     case 'chevronLeft':
       return <path d="m14.5 6.5-5.5 5.5 5.5 5.5" />;
+    case 'menu':
+      return <path d="M4 7h16M4 12h16M4 17h16" />;
+    case 'arrowRight':
+      return <path d="M5 12h14M13 6l6 6-6 6" />;
     case 'chevronRight':
       return <path d="m9.5 6.5 5.5 5.5-5.5 5.5" />;
     case 'landmark':

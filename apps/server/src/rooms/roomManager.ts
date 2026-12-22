@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
-import { getBotPersona, planBotAction, type BotPersona } from '@veka/bots';
+import { botActionKey, getBotPersona, planBotAction, type BotPersona } from '@veka/bots';
 import { MAX_TURNS, NATIONS, RULES_VERSION, type NationId } from '@veka/content';
 import {
   DEFAULT_GAME_MODIFIERS,
@@ -51,6 +51,8 @@ interface RoomInternal {
   botPersonas: Map<string, BotPersona>;
   botCounter: number;
   lastBotActAt: Map<string, number>;
+  /** Приказы, в которых сервер отказал боту на этом ходу. */
+  botRejected: Map<string, { turn: number; keys: Set<string> }>;
   commandRate: Map<string, { windowStart: number; count: number }>;
   queue: Promise<void>;
 }
@@ -71,6 +73,9 @@ function sendJson(ws: WebSocket | undefined, msg: ServerWsMessage): void {
   if (!ws || ws.readyState !== 1) return;
   ws.send(JSON.stringify(msg));
 }
+
+/** Сколько миллисекунд за тик боты могут занимать сервер, когда люди уже готовы. */
+const BOT_BURST_BUDGET_MS = 120;
 
 export class RoomManager {
   private rooms = new Map<string, RoomInternal>();
@@ -122,6 +127,7 @@ export class RoomManager {
           botPersonas: new Map(),
           botCounter: 1,
           lastBotActAt: new Map(),
+          botRejected: new Map(),
           commandRate: new Map(),
           queue: Promise.resolve(),
         };
@@ -226,6 +232,7 @@ export class RoomManager {
       botPersonas: new Map(),
       botCounter: 1,
       lastBotActAt: new Map(),
+      botRejected: new Map(),
       commandRate: new Map(),
       queue: Promise.resolve(),
     };
@@ -549,6 +556,7 @@ export class RoomManager {
 
       if (msg.kind === 'COMMAND') {
         this.applyCommandInternal(room, seatId, msg.command, Date.now());
+        if (msg.command.type === 'READY' && msg.command.value) this.scheduleBotBurst(room);
       }
     });
   }
@@ -581,6 +589,21 @@ export class RoomManager {
     this.persist(room);
   }
 
+  /** Следующее действие бота с учётом отказов, полученных им в этом ходу. */
+  private planBot(room: RoomInternal, seatId: string, nowMs: number): Command | null {
+    const state = room.state!;
+    const memory = room.botRejected.get(seatId);
+    const rejected = memory?.turn === state.turn ? memory.keys : undefined;
+    return planBotAction(projectView(state, seatId, nowMs), room.botPersonas.get(seatId) ?? 'builder', room.botCounter++, rejected);
+  }
+
+  private rememberRejection(room: RoomInternal, seatId: string, command: Command): void {
+    const turn = room.state!.turn;
+    const memory = room.botRejected.get(seatId);
+    if (memory?.turn === turn) memory.keys.add(botActionKey(command));
+    else room.botRejected.set(seatId, { turn, keys: new Set([botActionKey(command)]) });
+  }
+
   private applyCommandInternal(room: RoomInternal, seatId: string, command: Command, nowMs: number): void {
     if (!room.state) {
       sendJson(room.sockets.get(seatId), { kind: 'ERROR', code: 'WRONG_PHASE', message: 'Матч ещё не начался' });
@@ -589,6 +612,7 @@ export class RoomManager {
     const result = applyCommand(room.state, seatId, command, nowMs);
     room.state = result.state;
     room.phase = result.state.phase;
+    if (!result.receipt.ok && result.state.seats[seatId]?.controller === 'bot') this.rememberRejection(room, seatId, command);
 
     if (result.receipt.ok) {
       this.db.logCommand(room.id, result.state.turn, command.id, seatId, command, nowMs);
@@ -635,12 +659,16 @@ export class RoomManager {
           return;
         }
 
-        // 2. Bot actions (rate-limited: up to 2 commands/sec, faster if all humans are ready)
+        // 2. Bot actions: rate-limited while humans play, in one burst once every human is ready
         const humansReady = room.state.seatOrder.every((id) => {
           const s = room.state!.seats[id]!;
           return s.controller === 'bot' || !s.alive || s.ready;
         });
-        const minGapMs = humansReady ? 200 : 800;
+        if (humansReady) {
+          this.runBotBurst(room);
+          return;
+        }
+        const minGapMs = 800;
 
         for (const sid of room.state.seatOrder) {
           const seat = room.state.seats[sid]!;
@@ -648,9 +676,7 @@ export class RoomManager {
           const lastAt = room.lastBotActAt.get(sid) ?? 0;
           if (now - lastAt < minGapMs) continue;
 
-          const botView = projectView(room.state, sid, now);
-          const persona = room.botPersonas.get(sid) ?? 'builder';
-          const cmd = planBotAction(botView, persona, room.botCounter++);
+          const cmd = this.planBot(room, sid, now);
           if (cmd) {
             room.lastBotActAt.set(sid, now);
             this.applyCommandInternal(room, sid, cmd, now);
@@ -659,6 +685,58 @@ export class RoomManager {
         }
       });
     }
+  }
+
+  /**
+   * Люди уже закончили ход и ждут, поэтому боты доигрывают свои команды подряд, без пауз.
+   * Бюджет времени не даёт одной комнате задержать остальные: между порциями сервер обслуживает других.
+   */
+  private runBotBurst(room: RoomInternal): void {
+    const now = Date.now();
+    const turn = room.state!.turn;
+    const events: FeedRecord[] = [];
+    let applied = false;
+    const active = () => room.state!.phase === 'active' && room.state!.turn === turn;
+
+    let acted = true;
+    while (acted && active() && Date.now() - now < BOT_BURST_BUDGET_MS) {
+      acted = false;
+      for (const sid of room.state!.seatOrder) {
+        const seat = room.state!.seats[sid]!;
+        if (seat.controller !== 'bot' || !seat.alive || seat.ready) continue;
+        const cmd = this.planBot(room, sid, now);
+        if (!cmd) continue;
+        const result = applyCommand(room.state!, sid, cmd, now);
+        room.state = result.state;
+        room.lastBotActAt.set(sid, now);
+        acted = true;
+        if (result.receipt.ok) {
+          applied = true;
+          this.db.logCommand(room.id, result.state.turn, cmd.id, sid, cmd, now);
+        } else {
+          this.rememberRejection(room, sid, cmd);
+        }
+        events.push(...result.events);
+        if (!active()) break;
+      }
+    }
+    room.phase = room.state!.phase;
+    if (!applied) return;
+    this.persist(room);
+    this.broadcastPatch(room, events);
+    if (acted && active()) this.scheduleBotBurst(room);
+  }
+
+  /** Продолжает ход ботов сразу после текущих сообщений, если все люди по-прежнему готовы. */
+  private scheduleBotBurst(room: RoomInternal): void {
+    setImmediate(() => {
+      void this.enqueue(room, () => {
+        const state = room.state;
+        if (!state || state.phase !== 'active' || room.sockets.size === 0 || Date.now() >= state.deadlineMs) return;
+        const seats = state.seatOrder.map((id) => state.seats[id]!);
+        if (seats.some((s) => s.controller !== 'bot' && s.alive) && seats.every((s) => s.controller === 'bot' || !s.alive || s.ready)) this.runBotBurst(room);
+      });
+    });
   }
 
   getStats(): { rooms: number } {

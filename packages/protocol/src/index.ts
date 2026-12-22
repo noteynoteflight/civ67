@@ -389,6 +389,8 @@ export interface CityDetailView {
     turnsLeft: number;
   }[];
   autoBuilding: { kind: OrderKind; refId: string; name: string; cost: number; turnsLeft: number } | null;
+  /** Уже вложенное производство по заказам, ключ «вид:код». */
+  invested: Record<string, number>;
   workedTiles: Coord[];
   lockedTiles: Coord[];
   ownedTiles: Coord[];
@@ -428,6 +430,8 @@ export interface SeatSummaryView {
   truceTurns: number;
   openBordersTurns: number;
   nonAggressionTurns: number;
+  /** Сколько ходов идёт война, 0 в мирное время. */
+  warTurns: number;
   cityCount: number;
   capitalsHeld: number;
   score: number;

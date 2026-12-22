@@ -13,7 +13,7 @@
 ## Архитектура
 Используй npm workspaces, TypeScript strict и единый package-lock.json. При добавлении первых зависимостей зафиксируй lockfile. Для Vite переопредели module на ESNext и moduleResolution на Bundler. Для Node используй NodeNext. Внешние зависимости добавляй в пакет, который их импортирует.
 
-- apps/client → protocol и публичный content. Vite, React, PixiJS. Видимость, результат боя и списание ресурсов подтверждает сервер.
+- apps/client → protocol и публичный content. Vite, React, карта на Canvas 2D. Видимость, результат боя и списание ресурсов подтверждает сервер.
 - apps/server → rules, protocol, bots, content. Node.js, Fastify, WebSocket, SQLite. На каждую комнату одна последовательная очередь.
 - packages/rules → content и типы protocol. Никакого ввода-вывода, системных часов или Math.random внутри расчётов.
 - packages/bots → protocol и публичный content. Боту передаётся тот же снимок, что человеку.

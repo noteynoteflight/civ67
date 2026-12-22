@@ -29,6 +29,33 @@ function connectWs(port, token) {
   });
 }
 
+test('bots finish their turn within two seconds once the human is ready', async () => {
+  const { app } = await buildServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:' });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const port = app.server.address().port;
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: 'Host', nation: 'rome', botCount: 3, seed: 'BURST', firstHalfSec: 300 }),
+    });
+    const created = await res.json();
+    const ws = await connectWs(port, created.resumeToken);
+    const start = waitForMsg(ws, (m) => m.kind === 'SNAPSHOT');
+    ws.send(JSON.stringify({ kind: 'LOBBY_START' }));
+    await start;
+    for (let turn = 1; turn <= 5; turn++) {
+      // Правила бюджета из gameplay.md: боты не задерживают готовых людей дольше двух секунд
+      const next = waitForMsg(ws, (m) => m.kind === 'PATCH' && m.view.turn === turn + 1, 2000);
+      ws.send(JSON.stringify({ kind: 'COMMAND', command: { id: `ready-${turn}`, turn, type: 'READY', value: true } }));
+      assert.equal((await next).view.turn, turn + 1);
+    }
+    ws.close();
+  } finally {
+    await app.close();
+  }
+});
+
 test('healthz, room create, join, start, move, ready advances exactly one turn', async () => {
   const { app } = await buildServer({ port: 0, host: '127.0.0.1', dbPath: ':memory:' });
   await app.listen({ port: 0, host: '127.0.0.1' });

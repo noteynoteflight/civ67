@@ -1,7 +1,9 @@
 import {
+  BASE_TRADE_ROUTES,
   BUILDING_BY_ID,
   BUILDINGS,
   CITY_PROFILES,
+  EXPANSION_HAPPINESS_MAX,
   IMPROVEMENTS,
   LATER_POLICY_COST,
   NATURAL_WONDER_BY_ID,
@@ -94,7 +96,7 @@ export function getActiveTradeRoutesForSeat(state: MatchState, seatId: string): 
 
 export function getMaxTradeRoutesForSeat(seat: SeatState): number {
   if (!seat.techs.includes('trade')) return 0;
-  return 2 + (seat.policies.exchange >= 2 ? 1 : 0);
+  return BASE_TRADE_ROUTES + (seat.policies.exchange >= 2 ? 1 : 0);
 }
 
 export function getSeatResources(state: MatchState, seatId: string): {
@@ -195,8 +197,10 @@ export function computeHappiness(state: MatchState, seatId: string): {
   let buildings = 0;
   let totalPop = 0;
   let occupationPenalty = 0;
+  let cityCount = 0;
   for (const city of Object.values(state.cities)) {
     if (city.owner !== seatId) continue;
+    cityCount += 1;
     totalPop += city.population;
     if (city.capturedCooldown > 0) occupationPenalty += 2;
     for (const bId of city.buildings) {
@@ -207,6 +211,7 @@ export function computeHappiness(state: MatchState, seatId: string): {
   let traits = 0;
   if (seat.nation === 'persia') traits += 2;
   if (seat.policies.citizenship >= 1) traits += 2;
+  if (seat.course === 'expansion') traits += Math.min(EXPANSION_HAPPINESS_MAX, Math.max(0, cityCount - 1));
   if (seat.discoveredNaturalWonders) {
     for (const wid of seat.discoveredNaturalWonders) {
       traits += NATURAL_WONDER_BY_ID[wid as keyof typeof NATURAL_WONDER_BY_ID]?.happiness ?? 0;

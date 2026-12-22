@@ -125,6 +125,9 @@ export function summarizeGeneratedMap(map: GeneratedMap): MapSummaryStats {
   };
 }
 
+/** На сколько клеток соседняя столица дальше минимально допустимой. */
+const START_SPACING_MARGIN = 3;
+
 function resolveDimensions(playerCount: number, mapSize?: MapGenOptions['mapSize'], overrideW?: number, overrideH?: number) {
   const base = getMapSizeForPlayers(playerCount);
   if (overrideW && overrideH) return { width: overrideW, height: overrideH, minCapitalDist: base.minCapitalDist };
@@ -305,7 +308,9 @@ export function generateMap(
       tile.resource = eligible[Math.floor(rng() * eligible.length)]!;
     }
 
-    // Pick starts maximizing minimum pairwise distance
+    // Старты стоят на расстоянии spacing от ближайшего соседа: до встречи и войны не нужно идти полпартии
+    const spacing = minCapDist + START_SPACING_MARGIN;
+    const spacingMiss = (dist: number): number => (dist < spacing ? (spacing - dist) * 2 : dist - spacing);
     const candidates = Object.values(tiles).filter((t) => {
       if (!TERRAINS[t.terrain].settleable) return false;
       const [col, row] = [t.q + Math.floor(t.r / 2), t.r];
@@ -316,6 +321,7 @@ export function generateMap(
 
     let bestStarts: Coord[] = [];
     let bestScore = -1;
+    let bestMiss = Infinity;
     for (let attempt = 0; attempt < 25; attempt++) {
       const picked: Coord[] = [];
       const first = candidates[Math.floor(rng() * candidates.length)]!;
@@ -323,12 +329,13 @@ export function generateMap(
 
       while (picked.length < playerCount) {
         let bestCand: TileState | null = null;
-        let bestCandMin = -1;
+        let bestCandMiss = Infinity;
         for (let sample = 0; sample < 60; sample++) {
           const c = candidates[Math.floor(rng() * candidates.length)]!;
           const minD = Math.min(...picked.map((p) => hexDist(p, [c.q, c.r])));
-          if (minD > bestCandMin) {
-            bestCandMin = minD;
+          const miss = spacingMiss(minD);
+          if (miss < bestCandMiss) {
+            bestCandMiss = miss;
             bestCand = c;
           }
         }
@@ -337,13 +344,11 @@ export function generateMap(
       }
 
       if (picked.length < playerCount) continue;
-      let minPair = 999;
-      for (let i = 0; i < picked.length; i++) {
-        for (let j = i + 1; j < picked.length; j++) {
-          minPair = Math.min(minPair, hexDist(picked[i]!, picked[j]!));
-        }
-      }
-      if (minPair > bestScore && (!requireConnected || subSeed > 40 || findLandConnected(tiles, picked))) {
+      const nearest = picked.map((p) => Math.min(...picked.filter((o) => o !== p).map((o) => hexDist(p, o))));
+      const minPair = Math.min(...nearest);
+      const miss = nearest.reduce((sum, dist) => sum + spacingMiss(dist), 0);
+      if (miss < bestMiss && (!requireConnected || subSeed > 40 || findLandConnected(tiles, picked))) {
+        bestMiss = miss;
         bestScore = minPair;
         bestStarts = picked;
       }

@@ -211,24 +211,24 @@ test('40-turn bot simulation runs cleanly to ended state', () => {
   assert.ok(s.result.scores.length === 2);
 });
 
-test('120-turn default pacing and formatGameYear bounds', async () => {
+test('90-turn default pacing and formatGameYear bounds', async () => {
   const { MAX_TURNS, formatGameYear } = await import('../../packages/content/dist/index.js');
-  assert.equal(MAX_TURNS, 120);
-  assert.equal(formatGameYear(1, 120), '4000 до н.э.');
-  assert.equal(formatGameYear(120, 120), '2050 н.э.');
+  assert.equal(MAX_TURNS, 90);
+  assert.equal(formatGameYear(1, 90), '4000 до н.э.');
+  assert.equal(formatGameYear(90, 90), '2050 н.э.');
 
   const s = createMatch(
     {
-      id: 'm-120',
+      id: 'm-90',
       seats: [
         { id: 's1', displayName: 'One', nation: 'rome', controller: 'human' },
         { id: 's2', displayName: 'Two', nation: 'persia', controller: 'bot' },
       ],
       startTimeMs: 1000,
     },
-    'seed-120-test',
+    'seed-90-test',
   );
-  assert.equal(s.maxTurns, 120);
+  assert.equal(s.maxTurns, 90);
   const ruinsCount = Object.values(s.tiles).filter((t) => t.ruins).length;
   assert.ok(ruinsCount >= 6, `Expected at least 6 ancient ruins, got ${ruinsCount}`);
 });
@@ -525,4 +525,249 @@ test('all 6 map types generate cleanly and respect custom modifiers', () => {
     assert.equal(Object.values(s.tiles).filter((t) => t.ruins).length, 0, `${mapType}: ruinsEnabled=false removes ruins`);
     assert.equal(Object.values(s.tiles).filter((t) => t.naturalWonder).length, 0, `${mapType}: naturalWonders=0 removes wonders`);
   }
+});
+
+/** Партия двух держав, в которой можно свободно готовить положение. */
+function duel(id, nations = ['rome', 'egypt']) {
+  const s = createMatch(
+    {
+      id,
+      seats: nations.map((nation, i) => ({ id: `s${i + 1}`, displayName: nation, nation, controller: i === 0 ? 'human' : 'bot' })),
+      startTimeMs: 1000,
+    },
+    'balance-fixes',
+  );
+  s.deadlineMs = 1e12;
+  return s;
+}
+
+let commandNo = 0;
+const order = (s, seat, cmd, now = 2000) => applyCommand(s, seat, { id: `fix-${++commandNo}`, turn: s.turn, ...cmd }, now);
+const cityOf = (s, seat) => Object.values(s.cities).find((c) => c.owner === seat);
+const war = (s) => {
+  s.relations['s1|s2'] = { status: 'war', truceUntilTurn: 0, openBordersUntilTurn: 0, nonAggressionUntilTurn: 0, warSinceTurn: s.turn };
+};
+const isLand = (t) => ['grassland', 'plains', 'forest', 'hills', 'desert'].includes(t.terrain);
+
+test('instant_heal spends a promotion level: the same XP does not grant it again', () => {
+  let s = duel('heal');
+  war(s);
+  const enemy = cityOf(s, 's2');
+  const spot = Object.values(s.tiles).find(
+    (t) => hexDist([t.q, t.r], [enemy.q, enemy.r]) === 1 && isLand(t) && !Object.values(s.units).some((u) => u.q === t.q && u.r === t.r),
+  );
+  const warrior = Object.values(s.units).find((u) => u.owner === 's1' && u.type === 'warrior');
+  Object.assign(warrior, { q: spot.q, r: spot.r, xp: 9 });
+  let heals = 0;
+  let now = 10_000;
+  for (let i = 0; i < 3; i++) {
+    s.cities[enemy.id].hp = 100;
+    const unit = s.units[warrior.id];
+    const hit = order(s, 's1', { type: 'ATTACK', unit: unit.id, revision: unit.revision, targetKind: 'city', targetId: enemy.id, targetRevision: 0 }, now);
+    assert.equal(hit.receipt.ok, true, hit.receipt.message);
+    s = hit.state;
+    if (s.units[warrior.id].promotionsReady > 0) {
+      s = order(s, 's1', { type: 'PROMOTE', unit: warrior.id, revision: s.units[warrior.id].revision, promotion: 'instant_heal' }, now).state;
+      heals += 1;
+    }
+    now += 6000;
+    s = closeTurn(s, now).state;
+    s.deadlineMs = 1e12;
+  }
+  assert.equal(s.units[warrior.id].xp, 24, 'три атаки по 5 опыта поверх 9, второй порог равен 25');
+  assert.equal(heals, 1);
+});
+
+test('gold finishes the current order for the missing production only', () => {
+  let s = duel('buy-current');
+  const city = cityOf(s, 's1');
+  s.seats.s1.gold = 500;
+  s = order(s, 's1', { type: 'QUEUE', city: city.id, action: 'add', order: { kind: 'building', refId: 'granary' } }).state;
+  s = order(s, 's1', { type: 'QUEUE', city: city.id, action: 'add', order: { kind: 'unit', refId: 'warrior' } }).state;
+  s.cities[city.id].productionByOrder['building:granary'] = 20;
+  s.cities[city.id].productionByOrder['unit:warrior'] = 10;
+  assert.equal(projectView(s, 's1', 2000).cities[0].invested['building:granary'], 20);
+
+  const granary = order(s, 's1', { type: 'BUY_ORDER', city: city.id, order: { kind: 'building', refId: 'granary' } });
+  assert.equal(granary.receipt.ok, true, granary.receipt.message);
+  assert.equal(granary.state.seats.s1.gold, 500 - 10 * 3);
+  assert.deepEqual(granary.state.cities[city.id].queue.map((q) => q.refId), ['warrior']);
+
+  const warrior = order(granary.state, 's1', { type: 'BUY_ORDER', city: city.id, order: { kind: 'unit', refId: 'warrior' } });
+  assert.equal(warrior.receipt.ok, true, warrior.receipt.message);
+  assert.equal(warrior.state.seats.s1.gold, 470 - 20 * 3);
+  assert.equal(warrior.state.cities[city.id].queue.length, 0);
+  assert.equal(warrior.state.cities[city.id].productionByOrder['unit:warrior'], 0);
+});
+
+test('upgrade costs 2 gold per missing production', () => {
+  const s = duel('upgrade');
+  const warrior = Object.values(s.units).find((u) => u.owner === 's1' && u.type === 'warrior');
+  s.seats.s1.gold = 200;
+  s.seats.s1.techs.push('ballistics');
+  const r = order(s, 's1', { type: 'UPGRADE', unit: warrior.id, revision: warrior.revision, targetType: 'infantry' });
+  assert.equal(r.receipt.ok, true, r.receipt.message);
+  assert.equal(r.state.seats.s1.gold, 200 - (96 - 30) * 2);
+});
+
+test('a finished wonder is removed from every other queue with a refund and a private message', () => {
+  const s = duel('wonder-race');
+  const mine = cityOf(s, 's1');
+  const rival = cityOf(s, 's2');
+  mine.queue = [{ kind: 'wonder', refId: 'gardens' }];
+  mine.productionByOrder['wonder:gardens'] = 20;
+  rival.queue = [{ kind: 'wonder', refId: 'gardens' }];
+  rival.productionByOrder['wonder:gardens'] = 72;
+  const closed = closeTurn(s, 3000);
+  const after = closed.state.cities[mine.id];
+  assert.equal(closed.state.wondersTaken.gardens.owner, 's2');
+  assert.ok(!after.queue.some((q) => q.refId === 'gardens'));
+  assert.equal(after.productionByOrder['wonder:gardens'], 0);
+  assert.ok(after.productionByOrder['bonus:start'] >= 10, 'возвращается половина вложенного');
+  const told = (seat) => projectView(closed.state, seat, 3000).feed.some((e) => e.text.includes('уже построил другой город'));
+  assert.equal(told('s1'), true);
+  assert.equal(told('s2'), false);
+});
+
+test('MOVE_PATH reaches far goals and auto-explore spends all moves', async () => {
+  const { findUnitPath } = await import('../../packages/rules/dist/index.js');
+  const s = duel('far-path');
+  const warrior = Object.values(s.units).find((u) => u.owner === 's1' && u.type === 'warrior');
+  const far = Object.values(s.tiles)
+    .filter((t) => isLand(t) && !t.ownerCity)
+    .map((t) => ({ t, d: hexDist([t.q, t.r], [warrior.q, warrior.r]) }))
+    .sort((a, b) => b.d - a.d);
+  const reached = far.find(({ t }) => findUnitPath(s, warrior, [t.q, t.r]).length > 24);
+  assert.ok(reached, 'на карте есть цель дальше 24 шагов');
+  const go = order(s, 's1', { type: 'MOVE_PATH', unit: warrior.id, revision: warrior.revision, to: [reached.t.q, reached.t.r] });
+  assert.equal(go.receipt.ok, true, go.receipt.message);
+
+  const scout = Object.values(s.units).find((u) => u.owner === 's1' && u.type === 'scout');
+  let x = order(s, 's1', { type: 'AUTO_EXPLORE', unit: scout.id, revision: scout.revision, enabled: true }).state;
+  const seen = x.seats.s1.explored.length;
+  let steps = 0;
+  for (let i = 0; i < 6; i++) {
+    const before = x.units[scout.id].revision;
+    x = closeTurn(x, 3000 + i).state;
+    x.deadlineMs = 1e12;
+    steps += x.units[scout.id].revision - before;
+  }
+  assert.ok(steps >= 12, `за 6 ходов разведчик сделал ${steps} шагов`);
+  assert.ok(x.seats.s1.explored.length > seen + 40);
+});
+
+test('a warrior walks three flat tiles in one turn and regains all three moves', () => {
+  let s = duel('warrior-pace');
+  const warrior = Object.values(s.units).find((u) => u.owner === 's1' && u.type === 'warrior');
+  assert.equal(warrior.moves, 3);
+  for (let i = 1; i <= 3; i++) {
+    const tile = s.tiles[`${warrior.q + i},${warrior.r}`];
+    Object.assign(tile, { terrain: 'plains', feature: undefined, resource: undefined, ruins: false, naturalWonder: undefined });
+  }
+  for (const u of Object.values(s.units)) if (u.id !== warrior.id) delete s.units[u.id];
+  for (const t of Object.values(s.tiles)) t.rivers = [];
+  const r = order(s, 's1', { type: 'MOVE_PATH', unit: warrior.id, revision: warrior.revision, to: [warrior.q + 3, warrior.r] });
+  assert.equal(r.receipt.ok, true, r.receipt.message);
+  s = r.state;
+  assert.deepEqual([s.units[warrior.id].q, s.units[warrior.id].r, s.units[warrior.id].moves], [warrior.q + 3, warrior.r, 0]);
+  assert.equal(closeTurn(s, 3000).state.units[warrior.id].moves, 3);
+});
+
+test('trade routes: limit and duplicates are checked on acceptance for both sides', () => {
+  let s = duel('routes');
+  for (const seat of ['s1', 's2']) s.seats[seat].techs.push('trade');
+  const a = cityOf(s, 's1');
+  const b = cityOf(s, 's2');
+  // Правило дальности здесь не проверяется: ставим столицы в пределах 12 шагов
+  b.q = a.q + 8;
+  b.r = a.r;
+  for (const [from, to, fc, tc] of [['s1', 's2', a, b], ['s2', 's1', b, a], ['s1', 's2', a, b]]) {
+    const r = order(s, from, { type: 'DEAL', action: 'propose', targetSeat: to, kind: 'trade_route', fromCity: fc.id, toCity: tc.id });
+    assert.equal(r.receipt.ok, true, r.receipt.message);
+    s = r.state;
+  }
+  const results = Object.values(s.deals).map((d) => {
+    const r = order(s, d.toSeat, { type: 'DEAL', action: 'accept', dealId: d.id });
+    s = r.state;
+    return r.receipt.ok;
+  });
+  assert.deepEqual(results, [true, false, false]);
+});
+
+test('a project is built in one city at a time', () => {
+  let s = duel('project');
+  const city = cityOf(s, 's1');
+  Object.assign(s.seats.s1, { techs: ['rocketry', 'computing'], spaceportCityId: city.id });
+  const add = { type: 'QUEUE', city: city.id, action: 'add', order: { kind: 'project', refId: 'module_nav' } };
+  s = order(s, 's1', add).state;
+  assert.equal(order(s, 's1', add).receipt.ok, false);
+});
+
+test('Expansion: new cities start with 2 citizens, 18 production and +1 happiness each', async () => {
+  const { canFoundCityAt, computeHappiness } = await import('../../packages/rules/dist/index.js');
+  const s = duel('expansion');
+  s.seats.s1.course = 'expansion';
+  const spot = Object.values(s.tiles).find((t) => canFoundCityAt(s, 's1', t.q, t.r).ok);
+  const settler = { ...Object.values(s.units).find((u) => u.owner === 's1'), id: 'settler', type: 'settler', q: spot.q, r: spot.r, revision: 0 };
+  s.units.settler = settler;
+  const r = order(s, 's1', { type: 'FOUND', unit: 'settler', revision: 0 });
+  assert.equal(r.receipt.ok, true, r.receipt.message);
+  const city = Object.values(r.state.cities).find((c) => c.q === spot.q && c.r === spot.r);
+  assert.equal(city.population, 2);
+  assert.equal(city.productionByOrder['bonus:start'], 18);
+  const withBonus = computeHappiness(r.state, 's1').traits;
+  r.state.seats.s1.course = 'tradition';
+  assert.equal(withBonus - computeHappiness(r.state, 's1').traits, 1);
+});
+
+test('capitals start close enough to meet early', () => {
+  for (const players of [2, 4, 8]) {
+    for (const seed of ['near-1', 'near-2', 'near-3']) {
+      const nations = ['rome', 'egypt', 'greece', 'persia', 'china', 'japan', 'mali', 'england'].slice(0, players);
+      const s = createMatch({ id: seed, seats: nations.map((nation, i) => ({ id: `s${i}`, displayName: nation, nation, controller: 'bot' })) }, seed);
+      const caps = Object.values(s.cities);
+      const nearest = caps.map((c) => Math.min(...caps.filter((o) => o !== c).map((o) => hexDist([c.q, c.r], [o.q, o.r]))));
+      assert.ok(Math.min(...nearest) >= 10, `${players}/${seed}: ${nearest}`);
+      assert.ok(Math.max(...nearest) <= 18, `${players}/${seed}: ${nearest}`);
+    }
+  }
+});
+
+test('bot does not repeat a rejected order and ends its turn', () => {
+  let s = duel('bot-stuck');
+  s.seats.s2.course = 'tradition';
+  s.seats.s2.gold = 500;
+  const rejected = new Set();
+  const intruder = Object.values(s.units).find((u) => u.owner === 's1' && u.type === 'scout');
+  for (let i = 0; i < 80 && !s.seats.s2.ready; i++) {
+    const cmd = planBotAction(projectView(s, 's2', 2000), 'builder', i, rejected);
+    if (cmd.type === 'IMPROVE') {
+      const [q, r] = cmd.to;
+      if (hexDist([q, r], [intruder.q, intruder.r]) > 0) Object.assign(s.units[intruder.id], { q, r });
+      const seen = planBotAction(projectView(s, 's2', 2000), 'builder', i, rejected);
+      assert.ok(seen.type !== 'IMPROVE' || seen.to[0] !== q || seen.to[1] !== r, 'клетка с чужим отрядом пропускается');
+      s = applyCommand(s, 's2', seen, 2000).state;
+      continue;
+    }
+    s = applyCommand(s, 's2', cmd, 2000).state;
+  }
+  assert.equal(s.seats.s2.ready, true);
+
+  // Любой другой отвергнутый приказ не повторяется, вместо него бот закрывает ход
+  const fresh = duel('bot-reject');
+  const first = planBotAction(projectView(fresh, 's2', 2000), 'builder', 1);
+  assert.equal(first.type, 'COURSE');
+  assert.equal(planBotAction(projectView(fresh, 's2', 2000), 'builder', 2, new Set(['COURSE'])).type, 'READY');
+});
+
+test('bot refuses an instant peace and accepts one from a stronger enemy later', () => {
+  const s = duel('bot-peace');
+  war(s);
+  s.seats.s2.course = 'tradition';
+  s.seats.s2.currentTech = 'writing';
+  s.deals.d1 = { id: 'd1', kind: 'peace', fromSeat: 's1', toSeat: 's2', state: 'pending', expiresAfterTurn: 99 };
+  const answer = () => planBotAction(projectView(s, 's2', 2000), 'builder', 1);
+  assert.equal(answer().action, 'reject');
+  s.turn += 5;
+  assert.equal(answer().action, 'accept');
 });

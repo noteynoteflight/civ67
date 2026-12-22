@@ -1,4 +1,16 @@
-import { ERAS, MIN_CITY_DISTANCE, TERRAINS, UNIT_TYPES, getUnitStats, type NationId, type TerrainId } from '@veka/content';
+import {
+  ERAS,
+  IMPROVEMENTS,
+  MIN_CITY_DISTANCE,
+  NATURAL_WONDER_BY_ID,
+  TERRAINS,
+  UNIT_TYPES,
+  getUnitStats,
+  type ImprovementId,
+  type NationId,
+  type NaturalWonderId,
+  type TerrainId,
+} from '@veka/content';
 import type { CityDetailView, CombatForecast, Coord, PlayerView, TileView, UnitView } from '@veka/protocol';
 
 export const HEX_SIZE = 38;
@@ -239,13 +251,23 @@ export function previewUnitPath(
   if (!gt || gt.state === 'hidden' || !gt.terrain) return [];
 
   const seatMap = new Map(view.seats.map((s) => [s.id, s]));
+  const hasNav = view.self.techs.includes('navigation');
+  const isWater = (t: TileView) => t.terrain === 'coast' || t.terrain === 'ocean';
+  const costOf = (from: Coord, ft: TileView | undefined, to: Coord, nt: TileView): number => {
+    if (ft?.road && nt.road) return 0.5;
+    if (!unit.naval && isWater(nt)) return 2;
+    let cost: number = TERRAINS[nt.terrain as TerrainId]?.moveCost ?? 1;
+    const d = dirIndex(from, to);
+    if (!unit.naval && d >= 0 && (ft?.rivers?.includes(d) || nt.rivers?.includes((d + 3) % 6))) cost += 1;
+    return cost;
+  };
   const distMap = new Map<string, number>();
   const prevMap = new Map<string, Coord>();
   const open: { coord: Coord; cost: number }[] = [{ coord: [unit.q, unit.r], cost: 0 }];
   distMap.set(startKey, 0);
 
   let iters = 0;
-  while (open.length > 0 && iters++ < 420) {
+  while (open.length > 0 && iters++ < 1500) {
     open.sort((a, b) => a.cost - b.cost);
     const cur = open.shift()!;
     const ck = tileKey(cur.coord[0], cur.coord[1]);
@@ -261,7 +283,7 @@ export function previewUnitPath(
       if (!nt || nt.state === 'hidden' || !nt.terrain) continue;
       const td = TERRAINS[nt.terrain as TerrainId];
       if (!td) continue;
-      if (unit.naval ? !td.passableNaval : !td.passableLand) continue;
+      if (unit.naval ? !td.passableNaval : !td.passableLand && !(hasNav && isWater(nt))) continue;
       if (nt.city && nt.city.owner !== unit.owner) continue;
       if (nt.ownerSeat && nt.ownerSeat !== unit.owner) {
         const s = seatMap.get(nt.ownerSeat);
@@ -269,9 +291,7 @@ export function previewUnitPath(
       }
       if (nk !== goalKey && view.units.some((u) => u.q === nq && u.r === nr && u.owner !== unit.owner && !u.civilian)) continue;
 
-      let stepCost = td.moveCost;
-      if (ft?.road && nt.road) stepCost = 0.5;
-      const nCost = cur.cost + stepCost;
+      const nCost = cur.cost + costOf(cur.coord, ft, [nq, nr], nt);
       if (nCost < (distMap.get(nk) ?? Infinity)) {
         distMap.set(nk, nCost);
         prevMap.set(nk, cur.coord);
@@ -283,7 +303,7 @@ export function previewUnitPath(
   if (!prevMap.has(goalKey)) return [];
   const raw: Coord[] = [];
   let cur: Coord | undefined = goal;
-  while (cur && tileKey(cur[0], cur[1]) !== startKey && raw.length < 18) {
+  while (cur && tileKey(cur[0], cur[1]) !== startKey && raw.length < 400) {
     raw.push(cur);
     cur = prevMap.get(tileKey(cur[0], cur[1]));
   }
@@ -295,8 +315,7 @@ export function previewUnitPath(
     const prev: Coord = i === 0 ? [unit.q, unit.r] : raw[i - 1]!;
     const ft = tileMap.get(tileKey(prev[0], prev[1]));
     const nt = tileMap.get(tileKey(coord[0], coord[1]));
-    const td = nt?.terrain ? TERRAINS[nt.terrain as TerrainId] : undefined;
-    const stepCost = ft?.road && nt?.road ? 0.5 : td?.moveCost ?? 1;
+    const stepCost = nt ? costOf(prev, ft, coord, nt) : 1;
     if (remaining < stepCost && !(remaining >= unit.maxMoves - 0.01 && unit.maxMoves < stepCost && i === 0)) {
       turnNum += 1;
       remaining = Math.max(0, unit.maxMoves - stepCost);
@@ -404,11 +423,11 @@ export function previewSettleInfo(
   const t = tileMap.get(tileKey(q, r));
   if (!t || !t.terrain) return { ok: false, reason: 'Неизвестная клетка' };
   const td = TERRAINS[t.terrain as TerrainId];
-  if (!td?.settleable) return { ok: false, reason: 'Нельзя основать здесь' };
+  if (!td?.settleable) return { ok: false, reason: 'На такой местности город не построить' };
   if (t.ownerSeat && t.ownerSeat !== view.mySeatId) return { ok: false, reason: 'Чужая территория' };
   for (const tile of view.tiles) {
     if (tile.city && hexDist([q, r], [tile.q, tile.r]) < MIN_CITY_DISTANCE) {
-      return { ok: false, reason: `Ближе ${MIN_CITY_DISTANCE} к ${tile.city.name}` };
+      return { ok: false, reason: `Слишком близко: до города ${tile.city.name} нужно ${MIN_CITY_DISTANCE} клетки` };
     }
   }
   if (view.units.some((u) => u.q === q && u.r === r && u.owner !== view.mySeatId)) {
@@ -419,4 +438,58 @@ export function previewSettleInfo(
 
 export function hexToNumber(hex: string): number {
   return parseInt(hex.replace('#', ''), 16);
+}
+
+/** Доход клетки по публичным правилам: рельеф, река, улучшение, чудо природы и черта державы. */
+export function computeTileYields(tile: TileView, nation: string, goldenAge = false): { food: number; production: number; gold: number } {
+  const base = tile.terrain ? TERRAINS[tile.terrain as TerrainId] : undefined;
+  if (!base) return { food: 0, production: 0, gold: 0 };
+  let { food, production, gold } = base;
+  if (tile.rivers?.length && base.passableLand) gold += 1;
+  if (tile.improvement) {
+    const bonus = IMPROVEMENTS[tile.improvement as ImprovementId]?.bonus;
+    food += bonus?.food ?? 0;
+    production += bonus?.production ?? 0;
+    gold += bonus?.gold ?? 0;
+  }
+  if (tile.naturalWonder) {
+    const nw = NATURAL_WONDER_BY_ID[tile.naturalWonder as NaturalWonderId];
+    food += nw?.food ?? 0;
+    production += nw?.production ?? 0;
+    gold += nw?.gold ?? 0;
+  }
+  if (nation === 'japan' && tile.terrain === 'coast') production += 1;
+  if (nation === 'mali' && tile.improvement === 'mine') gold += 1;
+  if (nation === 'russia' && ['iron', 'horses', 'oil'].includes(tile.resource ?? '')) production += 1;
+  if (goldenAge && gold > 0) gold += 1;
+  return { food, production, gold };
+}
+
+/** До трёх хороших мест под новый город среди разведанных клеток, по доходу и ресурсам вокруг. */
+export function suggestCitySites(view: PlayerView, tileMap: Map<string, TileView>, settler: UnitView): Coord[] {
+  const from: Coord = [settler.q, settler.r];
+  const connected = new Set(view.tiles.filter((t) => t.ownerSeat === view.mySeatId && t.resource).map((t) => t.resource));
+  const scored: { coord: Coord; score: number }[] = [];
+  for (const t of view.tiles) {
+    const dist = hexDist(from, [t.q, t.r]);
+    if (t.state === 'hidden' || dist > 9 || !previewSettleInfo(view, tileMap, t.q, t.r).ok) continue;
+    let score = -dist * 0.8;
+    for (const n of view.tiles) {
+      const d = hexDist([t.q, t.r], [n.q, n.r]);
+      if (d > 2 || n.state === 'hidden' || (n.ownerSeat && n.ownerSeat !== view.mySeatId)) continue;
+      const y = computeTileYields(n, view.self.nation);
+      const weight = d <= 1 ? 1 : 0.5;
+      score += (y.food * 1.1 + y.production + y.gold * 0.7) * weight;
+      if (n.resource) score += (connected.has(n.resource) ? 2 : 5) * weight;
+    }
+    scored.push({ coord: [t.q, t.r], score });
+  }
+  const sites: Coord[] = [];
+  for (const { coord } of scored.sort((a, b) => b.score - a.score)) {
+    if (sites.length === 3) break;
+    if (sites.some((s) => hexDist(s, coord) < 3)) continue;
+    if (hexDist(from, coord) > 0 && !previewUnitPath(view, tileMap, settler, coord).length) continue;
+    sites.push(coord);
+  }
+  return sites;
 }
