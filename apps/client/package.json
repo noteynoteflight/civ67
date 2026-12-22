@@ -12,7 +12,6 @@
   "dependencies": {
     "@veka/content": "*",
     "@veka/protocol": "*",
-    "pixi.js": "^8.8.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
