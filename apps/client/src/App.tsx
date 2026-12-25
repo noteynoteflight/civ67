@@ -34,7 +34,8 @@ import {
 } from '@veka/content';
 import {
   DEFAULT_GAME_MODIFIERS,
-  type Command,
+  type Order,
+  type CombatForecast,
   type Coord,
   type FeedEntryView,
   type GameModifiers,
@@ -50,9 +51,11 @@ import {
   getCityEnemiesInRange,
   getUnitAttackTargets,
   hexDist,
-  previewCombatForecast,
+  canShootNow,
+  liveForecast,
   tileKey,
 } from './map/hexMath';
+import { BattlePanel } from './ui/BattlePanel';
 import { VekaWsClient } from './network/wsClient';
 import { CustomLobbyScreen, EntryFolioScreen } from './ui/EntryAndLobby';
 import { GameModals, type ModalId } from './ui/GameModals';
@@ -135,6 +138,9 @@ export function App() {
   const [hoveredTile, setHoveredTile] = useState<Coord | null>(null);
   const [cityShotMode, setCityShotMode] = useState(false);
   const [attackMode, setAttackMode] = useState(false);
+  const [pin, setPin] = useState<CombatForecast | null>(null);
+  const [battleBusy, setBattleBusy] = useState(false);
+  const battleOrder = useRef<{ id: string; forecast: CombatForecast } | null>(null);
   const [warPromptSeat, setWarPromptSeat] = useState<string | null>(null);
   const [focusPulse, setFocusPulse] = useState<MapPulse | null>(null);
   const [notifications, setNotifications] = useState<NotifItem[]>([]);
@@ -147,9 +153,12 @@ export function App() {
   const [disbandConfirmId, setDisbandConfirmId] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalId>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [hudScale, setHudScale] = useState(1);
-  const [layers, setLayers] = useState<MapLayers>({ borders: true, resources: true, yields: false, threats: true });
+  const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem('veka.sound') !== 'off');
+  const [hudScale, setHudScale] = useState(() => Math.min(1.4, Math.max(.8, Number(localStorage.getItem('veka.scale')) || 1)));
+  const [layers, setLayers] = useState<MapLayers>(() => {
+    const flags = localStorage.getItem('veka.layers') ?? '1101';
+    return { borders: flags[0] !== '0', resources: flags[1] !== '0', yields: flags[2] === '1', threats: flags[3] !== '0' };
+  });
   const [camera, setCamera] = useState<CameraState>({ x: 0, y: 0, zoom: 1 });
   const [viewportSize, setViewportSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -185,7 +194,10 @@ export function App() {
 
   useEffect(() => {
     sfx.enabled = soundEnabled;
-  }, [soundEnabled]);
+    localStorage.setItem('veka.sound', soundEnabled ? 'on' : 'off');
+    localStorage.setItem('veka.scale', String(hudScale));
+    localStorage.setItem('veka.layers', [layers.borders,layers.resources,layers.yields,layers.threats].map(Number).join(''));
+  }, [soundEnabled, hudScale, layers]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 250);
@@ -203,6 +215,7 @@ export function App() {
     const client = new VekaWsClient(
       token,
       (msg: ServerWsMessage) => {
+        if (msg.kind === 'LOBBY' || msg.kind === 'SNAPSHOT' || msg.kind === 'PATCH') setConnected(true);
         if (msg.kind === 'LOBBY') {
           setLobby(msg.lobby);
           setMySeatId(msg.mySeatId);
@@ -222,7 +235,12 @@ export function App() {
           setViewReceivedAt(Date.now());
           setMySeatId(msg.view.mySeatId);
           setLobby(null);
-          if (msg.view.turn !== lastTurnRef.current) {
+          if (msg.view.turn !== lastTurnRef.current || isNewMatch) {
+            setPin(null);
+            setWarPromptSeat(null);
+            setAttackMode(false);
+            setCityShotMode(false);
+            setDisbandConfirmId(null);
             cycledUnitIdsRef.current.clear();
           }
 
@@ -230,7 +248,7 @@ export function App() {
             const cap = msg.view.cities.find((c) => c.isCapital) ?? msg.view.cities[0];
             if (cap) {
               const p = axialToPixel(cap.q, cap.r);
-              setCamera({ x: p.x, y: p.y, zoom: 1.05 });
+              setCamera({ x: p.x, y: p.y, zoom: Math.min(1.85, Math.max(1.3, window.innerHeight / 495)) });
               centeredOnceRef.current = true;
             }
           }
@@ -246,6 +264,7 @@ export function App() {
           for (const ev of mergedEvents) {
             if (seenFeedIdsRef.current.has(ev.id)) continue;
             seenFeedIdsRef.current.add(ev.id);
+            if (isNewMatch && ev.text.includes('Выберите первый курс')) continue;
             newFeedTotal += 1;
 
             const low = ev.text.toLowerCase();
@@ -332,7 +351,7 @@ export function App() {
             setNotifications((prev) => {
               const existingIds = new Set(prev.map((p) => p.id));
               const deduped = toPush.filter((n) => !existingIds.has(n.id));
-              return [...deduped, ...prev].slice(0, 6);
+              return [...deduped, ...prev].slice(0, 3);
             });
           }
 
@@ -359,11 +378,30 @@ export function App() {
           }
           lastTurnRef.current = msg.view.turn;
         } else if (msg.kind === 'RECEIPT') {
+          if (battleOrder.current?.id === msg.receipt.id) {
+            const { forecast: f } = battleOrder.current;
+            battleOrder.current = null;
+            setBattleBusy(false);
+            if (msg.receipt.ok && msg.receipt.combat) {
+              const hit = msg.receipt.combat;
+              if (f.attackerKind === 'city') sfx.cityShot();
+              else if (f.ranged) sfx.ranged();
+              else sfx.attack();
+              const target = f.targetKind === 'city' && hit.captured ? f.targetName + ' захвачен'
+                : !hit.defenderHp ? f.targetName + ' уничтожен'
+                : f.targetName + ' −' + hit.attackerDamage;
+              showToast(target + (hit.defenderDamage ? ' · ' + f.attackerName + ' −' + hit.defenderDamage : ''));
+              setPin(null);
+              setHoveredTile(null);
+            }
+          }
           if (!msg.receipt.ok) {
             sfx.error();
             showToast(msg.receipt.message ?? msg.receipt.error ?? 'Команда отклонена');
           }
         } else if (msg.kind === 'ERROR') {
+          battleOrder.current = null;
+          setBattleBusy(false);
           if (msg.code === 'UNAUTHORIZED') {
             localStorage.removeItem(STORAGE_TOKEN);
             setToken(null);
@@ -377,7 +415,14 @@ export function App() {
           showToast(msg.message);
         }
       },
-      (isConn) => setConnected(isConn),
+      (isConn) => {
+        // An open socket is not enough: wait for the new authoritative snapshot.
+        if (isConn) return;
+        setConnected(false);
+        setPin(null);
+        setBattleBusy(false);
+        battleOrder.current = null;
+      },
     );
     wsRef.current = client;
     return () => {
@@ -387,16 +432,21 @@ export function App() {
   }, [token, showToast]);
 
   const sendCommand = useCallback(
-    (partial: Omit<Command, 'id' | 'turn'>) => {
-      if (!view || !wsRef.current) return;
+    (partial: Order) => {
+      if (!view || !wsRef.current || !connected) { showToast('Ждём восстановления связи'); return; }
+      const always = ['READY','PAUSE','CHAT','EXTEND','TAKE_BOT','OBSERVE'].includes(partial.type);
+      if (battleOrder.current && partial.type !== 'CHAT') { showToast('Ждём ответа на приказ'); return; }
+      if (!always && view.self.ready) { showToast('Сначала отмените готовность'); return; }
+      if (!always && view.phase !== 'active') { showToast('Сейчас приказы недоступны'); return; }
       const cmd = {
         ...partial,
         id: `c-${Date.now()}-${cmdCounterRef.current++}`,
         turn: view.turn,
-      } as Command;
-      wsRef.current.send({ kind: 'COMMAND', command: cmd });
+      };
+      if (wsRef.current.send({ kind: 'COMMAND', command: cmd })) return cmd.id;
+      showToast('Ждём восстановления связи');
     },
-    [view],
+    [view, connected, showToast],
   );
 
   const createRoom = async (quickStart: boolean) => {
@@ -549,18 +599,30 @@ export function App() {
     }
   }, [attackMode, unitAttackTargets.length]);
 
-  const forecast = useMemo(() => {
-    if (!view || !selectedUnit || selectedUnit.owner !== view.mySeatId || !hoveredTile) return null;
-    const enemyUnit = view.units.find((u) => u.q === hoveredTile[0] && u.r === hoveredTile[1] && u.owner !== view.mySeatId);
-    if (enemyUnit) {
-      return previewCombatForecast(view, tileMap, selectedUnit, 'unit', enemyUnit.id, elapsedSinceViewMs);
-    }
-    const tile = tileMap.get(tileKey(hoveredTile[0], hoveredTile[1]));
-    if (tile?.city && tile.city.owner !== view.mySeatId) {
-      return previewCombatForecast(view, tileMap, selectedUnit, 'city', tile.city.id, elapsedSinceViewMs);
-    }
-    return null;
-  }, [view, selectedUnit, hoveredTile, tileMap, elapsedSinceViewMs]);
+  const attackerId = selectedUnit?.owner === view?.mySeatId ? selectedUnit?.id : selectedCity?.id;
+  useEffect(() => {
+    setPin(null);
+    setWarPromptSeat(null);
+  }, [attackerId, view?.mySeatId]);
+
+  const forecastAt = (coord: Coord | null) => {
+    if (!coord || !attackerId || !view) return null;
+    const f = view.combatForecasts.find(f => f.attackerId === attackerId && f.q === coord[0] && f.r === coord[1]);
+    return f ? liveForecast(f, elapsedSinceViewMs) : null;
+  };
+  const currentPin = pin && pin.attackerId === attackerId ? pin : null;
+  const battleCoord: Coord | null = currentPin ? [currentPin.q, currentPin.r] : hoveredTile;
+  const latest = forecastAt(battleCoord);
+  const stalePin = !!currentPin && currentPin.forecastKey !== latest?.forecastKey;
+  const hideHover = !currentPin && (latest?.blockedBy === 'turn' || latest?.blockedBy === 'moves');
+  const forecast = stalePin ? currentPin : hideHover ? null : latest;
+  const cancelBattle = useCallback(() => {
+    setPin(null);
+    setHoveredTile(null);
+    setWarPromptSeat(null);
+    setAttackMode(false);
+    setCityShotMode(false);
+  }, []);
 
   const cancelCameraGlide = useCallback(() => {
     if (camAnimRef.current !== null) {
@@ -694,23 +756,28 @@ export function App() {
   const shooterCity = useMemo(() => {
     if (!view) return null;
     for (const c of view.cities) {
-      if (c.canShoot && getCityEnemiesInRange(view, c).length > 0) return c;
+      if (canShootNow(c, view, elapsedSinceViewMs) && getCityEnemiesInRange(view, c).length > 0) return c;
     }
     return null;
-  }, [view]);
+  }, [view, elapsedSinceViewMs]);
 
   // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.repeat) return;
+      if (modal) {
+        if (e.key === 'Escape') { e.preventDefault(); setModal(null); }
+        return;
+      }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (!view) return;
-      const lower = e.key.toLowerCase();
+      const lower = e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
+      if (tag === 'BUTTON' && (e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).matches(':focus-visible')) return;
 
       if (e.key === 'Escape') {
-        if (modal) setModal(null);
-        else if (journalOpen) setJournalOpen(false);
-        else if (warPromptSeat) setWarPromptSeat(null);
+        if (journalOpen) setJournalOpen(false);
+        else if (warPromptSeat || currentPin) cancelBattle();
         else if (attackMode) setAttackMode(false);
         else if (cityShotMode) setCityShotMode(false);
         else {
@@ -719,12 +786,15 @@ export function App() {
           setSelectedTile(null);
           setDisbandConfirmId(null);
         }
+      } else if (currentPin && e.key === 'Enter') {
+        e.preventDefault();
+        showToast('Подтвердите удар кнопкой или закройте прогноз клавишей Esc');
       } else if (e.key === 'Tab') {
         e.preventDefault();
         cycleFreeUnit();
       } else if (e.key === 'Enter' && view.phase === 'active' && !modal) {
         e.preventDefault();
-        sendCommand({ type: 'READY', value: !view.self.ready } as Omit<Command, 'id' | 'turn'>);
+        sendCommand({ type: 'READY', value: !view.self.ready });
         sfx.click();
       } else if (e.key === ' ') {
         e.preventDefault();
@@ -747,7 +817,7 @@ export function App() {
           setSelectedTile([cap.q, cap.r]);
           jumpToCoord([cap.q, cap.r], '#d4ba7c');
         }
-      } else if (!modal && selectedUnit && selectedUnit.owner === view.mySeatId && view.phase === 'active') {
+      } else if (!currentPin && !view.self.ready && selectedUnit && selectedUnit.owner === view.mySeatId && view.phase === 'active') {
         if (lower === 'q' && !selectedUnit.civilian) {
           if (unitAttackTargets.length > 0) {
             e.preventDefault();
@@ -760,7 +830,7 @@ export function App() {
           e.preventDefault();
           sfx.fortify();
           setAttackMode(false);
-          sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+          sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision });
           if (lower === 'h') showToast('Отряд укреплён для ускоренного лечения');
           cycleFreeUnit(selectedUnit.id);
         } else if (lower === 'e') {
@@ -772,17 +842,17 @@ export function App() {
             unit: selectedUnit.id,
             revision: selectedUnit.revision,
             enabled: !selectedUnit.autoExplore,
-          } as Omit<Command, 'id' | 'turn'>);
+          });
           if (!selectedUnit.autoExplore) cycleFreeUnit(selectedUnit.id);
         } else if (lower === 'b' && selectedUnit.type === 'settler') {
           e.preventDefault();
           sfx.found();
-          sendCommand({ type: 'FOUND', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+          sendCommand({ type: 'FOUND', unit: selectedUnit.id, revision: selectedUnit.revision });
         } else if (lower === 's' && selectedUnit.moves > 0) {
           e.preventDefault();
           sfx.click();
           setAttackMode(false);
-          sendCommand({ type: 'SKIP', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+          sendCommand({ type: 'SKIP', unit: selectedUnit.id, revision: selectedUnit.revision });
           cycleFreeUnit(selectedUnit.id);
         } else if (lower === 'u') {
           const opts = UNIT_TYPES[selectedUnit.type as keyof typeof UNIT_TYPES]?.upgradesTo.filter((ut) => {
@@ -797,7 +867,7 @@ export function App() {
               unit: selectedUnit.id,
               revision: selectedUnit.revision,
               targetType: opts[0],
-            } as Omit<Command, 'id' | 'turn'>);
+            });
           }
         }
       }
@@ -811,6 +881,8 @@ export function App() {
     cityShotMode,
     attackMode,
     warPromptSeat,
+    currentPin,
+    cancelBattle,
     selectedUnit,
     selectedCity,
     unitAttackTargets.length,
@@ -853,7 +925,8 @@ export function App() {
     const onDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      const k = e.key.toLowerCase();
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      const k = e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
       // Skip bare 's' when a unit is selected because 'S' is Skip Turn for units
       if (k === 's' && selectedUnit) return;
       if (k === 'w' || k === 'a' || k === 's' || k === 'd' || k.startsWith('arrow')) {
@@ -866,7 +939,7 @@ export function App() {
         }
       }
     };
-    const onUp = (e: KeyboardEvent) => held.delete(e.key.toLowerCase());
+    const onUp = (e: KeyboardEvent) => held.delete(e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase());
     const onBlur = () => held.clear();
 
     window.addEventListener('keydown', onDown);
@@ -880,77 +953,59 @@ export function App() {
     };
   }, [view, modal, selectedUnit, cancelCameraGlide]);
 
-  const fireCityShot = useCallback(
-    (cityId: string, targetUnitId: string, targetRevision: number) => {
-      sfx.cityShot();
-      sendCommand({
-        type: 'CITY_SHOT',
-        city: cityId,
-        targetUnit: targetUnitId,
-        targetRevision,
-      } as Omit<Command, 'id' | 'turn'>);
+  const issueAttack = (f: CombatForecast) => {
+    if (!view || !attackerId || battleOrder.current) return;
+    const current = forecastAt([f.q, f.r]);
+    if (!current || current.forecastKey !== f.forecastKey) {
+      showToast('Цель изменилась. Выберите её заново.');
+      return;
+    }
+    if (current.blockedBy === 'peace') {
+      setPin(current);
+      setWarPromptSeat(current.targetOwner);
+      return;
+    }
+    if (!current.canAttack) {
+      setPin(current);
+      showToast(current.reason ?? 'Атака недоступна');
+      return;
+    }
+    const order = { forecastKey: current.forecastKey, targetRevision: current.targetRevision };
+    const id = sendCommand((selectedUnit
+      ? { ...order, type: 'ATTACK', unit: attackerId, revision: selectedUnit.revision,
+          targetKind: current.targetKind, targetId: current.targetId }
+      : { ...order, type: 'CITY_SHOT', city: attackerId, targetUnit: current.targetId }));
+    if (id) {
+      battleOrder.current = { id, forecast: current };
+      setBattleBusy(true);
+      setPin(current);
       setCityShotMode(false);
-    },
-    [sendCommand],
-  );
-
-  const executeUnitAttack = useCallback(
-    (targetKind: 'unit' | 'city', targetId: string, targetRevision: number, targetOwner: string) => {
-      if (!view || !selectedUnit || selectedUnit.owner !== view.mySeatId) return;
-      const f = previewCombatForecast(view, tileMap, selectedUnit, targetKind, targetId, elapsedSinceViewMs);
-      if (f?.reason === 'Нужна война') {
-        setWarPromptSeat(targetOwner);
-        setAttackMode(false);
-        return;
-      }
-      if (!f || !f.canAttack) {
-        showToast(f?.reason ?? 'Невозможно атаковать');
-        return;
-      }
-      if (selectedUnit.ranged > 0) sfx.ranged();
-      else sfx.attack();
       setAttackMode(false);
       setWarPromptSeat(null);
-      sendCommand({
-        type: 'ATTACK',
-        unit: selectedUnit.id,
-        revision: selectedUnit.revision,
-        targetKind,
-        targetId,
-        targetRevision,
-      } as Omit<Command, 'id' | 'turn'>);
-    },
-    [view, selectedUnit, tileMap, elapsedSinceViewMs, sendCommand, showToast],
-  );
+    }
+  };
 
   const handleTileClick = (coord: Coord) => {
-    if (!view) return;
+    if (!view || battleOrder.current) return;
     const t = tileMap.get(tileKey(coord[0], coord[1]));
-    if (!t || t.state === 'hidden') return;
+    if (!t || t.state === 'hidden') { cancelBattle(); return; }
 
-    if (cityShotMode && selectedCity) {
-      const enemies = getCityEnemiesInRange(view, selectedCity);
-      const target = enemies.find((u) => u.q === coord[0] && u.r === coord[1]);
-      if (target) {
-        fireCityShot(selectedCity.id, target.id, target.revision);
-        return;
-      }
-      setCityShotMode(false);
-      showToast('Прицел города отменён');
+    // Left click is always safe, even in Q / city fire mode.
+    const f = forecastAt(coord);
+    if (f) {
+      setPin(f);
+      setDisbandConfirmId(null);
+      setWarPromptSeat(null);
+      sfx.click();
       return;
     }
-
-    if (attackMode && selectedUnit && selectedUnit.owner === view.mySeatId) {
-      const target = unitAttackTargets.find((tgt) => tgt.q === coord[0] && tgt.r === coord[1]);
-      if (target) {
-        executeUnitAttack(target.kind, target.id, target.revision, target.owner);
-        return;
-      }
-      setAttackMode(false);
-      showToast('Режим атаки отменён');
+    if (attackerId && t.state === 'visible' && ((t.city && t.city.owner !== view.mySeatId) ||
+      view.units.some(u => u.q === coord[0] && u.r === coord[1] && u.owner !== view.mySeatId && !u.civilian))) {
+      showToast(selectedCity && t.city ? 'Город стреляет только по отрядам' : 'Цель вне дальности');
+      setPin(null);
       return;
     }
-
+    setPin(null);
     const unitsHere = view.units.filter((u) => u.q === coord[0] && u.r === coord[1]);
     const myUnits = unitsHere.filter((u) => u.owner === view.mySeatId);
     const ownCity = view.cities.find((c) => c.q === coord[0] && c.r === coord[1]);
@@ -989,36 +1044,25 @@ export function App() {
   const handleTileRightClick = (coord: Coord) => {
     if (!view) return;
     if (view.self.ready) {
-      showToast('Снимите «Готов», чтобы отдавать приказы');
+      showToast('Сначала отмените готовность');
       return;
     }
 
-    if (selectedCity && !selectedUnit) {
-      const enemies = getCityEnemiesInRange(view, selectedCity);
-      const target = enemies.find((u) => u.q === coord[0] && u.r === coord[1]);
-      if (target && selectedCity.canShoot) {
-        fireCityShot(selectedCity.id, target.id, target.revision);
-      } else if (cityShotMode) {
-        setCityShotMode(false);
-      }
+    if (stalePin && currentPin?.q === coord[0] && currentPin.r === coord[1]) {
+      showToast('Цель изменилась. ЛКМ — пересчитать прогноз.');
       return;
     }
-
+    const f = forecastAt(coord);
+    if (f) { issueAttack(f); return; }
+    const t = tileMap.get(tileKey(...coord));
+    const enemy = view.units.find(u => u.q === coord[0] && u.r === coord[1] && u.owner !== view.mySeatId && !u.civilian);
+    if (enemy || (t?.state === 'visible' && t.city && t.city.owner !== view.mySeatId)) {
+      showToast(!attackerId ? 'Сначала выберите боевой отряд' :
+        selectedCity && t?.city ? 'Город стреляет только по отрядам' : 'Цель вне дальности');
+      return;
+    }
+    cancelBattle();
     if (!selectedUnit || selectedUnit.owner !== view.mySeatId) return;
-
-    const enemyUnit = view.units.find((u) => u.q === coord[0] && u.r === coord[1] && u.owner !== view.mySeatId);
-    const targetTile = tileMap.get(tileKey(coord[0], coord[1]));
-    const enemyCity = targetTile?.city && targetTile.city.owner !== view.mySeatId ? targetTile.city : null;
-
-    if (enemyUnit && !selectedUnit.civilian) {
-      executeUnitAttack('unit', enemyUnit.id, enemyUnit.revision, enemyUnit.owner);
-      return;
-    }
-
-    if (enemyCity && !selectedUnit.civilian && hexDist([selectedUnit.q, selectedUnit.r], coord) <= Math.max(1, selectedUnit.range)) {
-      executeUnitAttack('city', enemyCity.id, 0, enemyCity.owner);
-      return;
-    }
 
     const dist = hexDist([selectedUnit.q, selectedUnit.r], coord);
     setAttackMode(false);
@@ -1030,7 +1074,7 @@ export function App() {
         unit: selectedUnit.id,
         revision: selectedUnit.revision,
         to: coord,
-      } as Omit<Command, 'id' | 'turn'>);
+      });
     } else if (dist > 1) {
       sfx.move();
       sendCommand({
@@ -1038,7 +1082,7 @@ export function App() {
         unit: selectedUnit.id,
         revision: selectedUnit.revision,
         to: coord,
-      } as Omit<Command, 'id' | 'turn'>);
+      });
     }
   };
 
@@ -1111,17 +1155,18 @@ export function App() {
   const curTechProg = view.self.currentTech
     ? (view.self.techProgress[view.self.currentTech] ?? 0) + view.self.scienceStored
     : 0;
-  const curTechPct = curTech ? Math.min(100, Math.round((curTechProg / curTech.cost) * 100)) : 0;
+  const curTechCost = curTech ? view.self.techCosts[curTech.id] ?? curTech.cost : 0;
+  const curTechPct = curTech ? Math.min(100, Math.round((curTechProg / curTechCost) * 100)) : 0;
   const curTechTurns =
     curTech && view.self.sciencePerTurn > 0
-      ? Math.max(1, Math.ceil((curTech.cost - curTechProg) / view.self.sciencePerTurn))
+      ? Math.max(1, Math.ceil((curTechCost - curTechProg) / view.self.sciencePerTurn))
       : null;
 
   const readyCount = view.seats.filter((s) => s.alive && s.ready).length;
   const aliveCount = view.seats.filter((s) => s.alive).length;
   const liveRemainingMs = view.paused
     ? view.timeRemainingMs
-    : Math.max(0, view.deadlineMs - (view.serverTimeMs + Math.max(0, nowTick - view.serverTimeMs)));
+    : Math.max(0, view.timeRemainingMs - elapsedSinceViewMs);
   const remSec = Math.ceil(liveRemainingMs / 1000);
   const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
   const ss = String(remSec % 60).padStart(2, '0');
@@ -1159,28 +1204,10 @@ export function App() {
   // Dynamic actionable Civ V medallions (always crisp and clear)
   const urgentMedallions: { id: string; cls: string; icon: IconName; label: string; onClick: () => void; dismissKey?: string }[] = [];
   if (view.phase === 'active' && view.self.alive) {
-    if (!view.self.course) {
-      urgentMedallions.push({
-        id: 'urgent-course',
-        cls: 'policy',
-        icon: 'flag',
-        label: 'Выберите первый курс развития',
-        onClick: () => setModal('policy'),
-      });
-    }
-    if (!view.self.currentTech) {
-      urgentMedallions.push({
-        id: 'urgent-tech',
-        cls: 'diplomacy',
-        icon: 'science',
-        label: 'Выберите технологию для изучения',
-        onClick: () => setModal('tech'),
-      });
-    }
-    // Idle manual queue city alert (classic Civ hammer nudge!)
+    // Course, research and available promotions already have a primary action.
     const idleCities = view.cities.filter((c) => {
       const dk = `${view.turn}:${c.id}`;
-      return c.queue.length === 0 && !dismissedIdleKeys.has(dk);
+      return !c.autoBuilding && c.queue.length === 0 && !dismissedIdleKeys.has(dk);
     });
     if (idleCities.length > 0) {
       const firstIdle = idleCities[0]!;
@@ -1253,7 +1280,7 @@ export function App() {
         selectedTile={selectedTile}
         selectedUnitId={selectedUnitId}
         selectedCityId={selectedCityId}
-        hoveredTile={hoveredTile}
+        hoveredTile={stalePin ? null : battleCoord}
         cityShotMode={cityShotMode}
         attackMode={attackMode}
         focusPulse={focusPulse}
@@ -1595,8 +1622,20 @@ export function App() {
 
         {/* BOTTOM-LEFT: Context Panel + Combat Forecast */}
         <div className="hud-bottom-left">
-          {selectedUnit ? (
-            <div className="hud-panel hud-context-card">
+          {forecast ? (
+            <BattlePanel forecast={forecast} pinned={!!currentPin} stale={stalePin} canRefresh={!!latest}
+              busy={battleBusy} confirmWar={warPromptSeat === forecast.targetOwner}
+              locked={!connected ? 'Ждём связи' : view.self.ready ? 'Отмените готовность' : view.paused ? 'Пауза' : ''}
+              nation={NATION_BY_ID[view.seats.find(s => s.id === forecast.targetOwner)?.nation as NationId]?.name ?? ''}
+              onCancel={cancelBattle}
+              onAttack={() => issueAttack(forecast)}
+              onRefresh={() => { setPin(latest); setWarPromptSeat(null); }}
+              onDeclare={() => {
+                sendCommand({ type: 'WAR', targetSeat: forecast.targetOwner });
+                cancelBattle();
+              }}/>
+          ) : selectedUnit ? (
+            <div className="hud-panel hud-context-card unit-panel">
               <div className="ctx-header">
                 <button
                   className="ctx-portrait"
@@ -1643,7 +1682,7 @@ export function App() {
                         onClick={() => cycleFreeUnit()}
                         title="Следующий свободный отряд (Tab)"
                       >
-                        <Icon name="next" size={12} /> ({view.self.freeUnitsCount})
+                        <Icon name="next" size={12} /> Отряд ({view.self.freeUnitsCount}) <span className="kbd">Tab</span>
                       </button>
                     )}
                   </div>
@@ -1721,35 +1760,11 @@ export function App() {
                   )}
                 </div>
               </div>
-              {selectedUnit.owner === view.mySeatId && warPromptSeat && (() => {
-                const wSeat = view.seats.find((s) => s.id === warPromptSeat);
-                const wNat = wSeat ? NATION_BY_ID[wSeat.nation as NationId] : undefined;
-                if (!wSeat || wSeat.relation === 'war') return null;
-                return (
-                  <div className="war-confirm-bar">
-                    <span>
-                      Объявить войну <strong>{wNat?.name ?? wSeat.displayName}</strong>?
-                    </span>
-                    <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
-                      <button
-                        className="btn btn-xs danger"
-                        onClick={() => {
-                          sfx.attack();
-                          sendCommand({ type: 'WAR', targetSeat: wSeat.id } as Omit<Command, 'id' | 'turn'>);
-                          setWarPromptSeat(null);
-                          showToast(`Война объявлена: ${wNat?.name ?? wSeat.displayName}`);
-                        }}
-                      >
-                        Война
-                      </button>
-                      <button className="btn btn-xs" onClick={() => setWarPromptSeat(null)}>Отмена</button>
-                    </div>
-                  </div>
-                );
-              })()}
+              {selectedUnit.owner === view.mySeatId && !attackMode && selectedUnit.moves > 0 && !view.self.ready &&
+                <div className="command-guide"><kbd>ПКМ</kbd> идти{!selectedUnit.civilian && ' или атаковать'} · <kbd>ЛКМ</kbd> {selectedUnit.civilian ? 'выбор' : 'прогноз боя'}</div>}
               {selectedUnit.owner === view.mySeatId && attackMode && (
                 <div className="ctx-sub" style={{ color: 'var(--danger-bright)', fontSize: 11.5 }}>
-                  Выберите подсвеченную цель на карте для удара (Esc — отмена)
+                  ЛКМ — прогноз · ПКМ — удар · Esc — отмена
                 </div>
               )}
               {selectedUnit.owner === view.mySeatId && selectedUnit.promotionsReady > 0 && (
@@ -1768,7 +1783,7 @@ export function App() {
                             unit: selectedUnit.id,
                             revision: selectedUnit.revision,
                             promotion: pid,
-                          } as Omit<Command, 'id' | 'turn'>);
+                          });
                         }}
                       >
                         <Icon name="promote" size={12} /> {promo.name}
@@ -1789,7 +1804,7 @@ export function App() {
                       }}
                     >
                       <Icon name={attackMode ? 'close' : 'war'} size={12} />
-                      {attackMode ? 'Отмена' : `Атаковать (${unitAttackTargets.length})`}
+                      {attackMode ? 'Отмена' : `Цели (${unitAttackTargets.length})`}
                       {!attackMode && <span className="kbd">Q</span>}
                     </button>
                   )}
@@ -1799,7 +1814,7 @@ export function App() {
                       title="Горячая клавиша: B"
                       onClick={() => {
                         sfx.found();
-                        sendCommand({ type: 'FOUND', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+                        sendCommand({ type: 'FOUND', unit: selectedUnit.id, revision: selectedUnit.revision });
                       }}
                     >
                       <Icon name="flag" size={12} /> Основать <span className="kbd">B</span>
@@ -1811,20 +1826,20 @@ export function App() {
                       title="Укрепить для ускоренного лечения (H)"
                       onClick={() => {
                         sfx.fortify();
-                        sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+                        sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision });
                         showToast('Отряд укреплён для лечения');
                       }}
                     >
                       <Icon name="heal" size={12} /> Лечить <span className="kbd">H</span>
                     </button>
                   )}
-                  {!selectedUnit.civilian && (
+                  {!selectedUnit.civilian && selectedUnit.hp >= 100 && (
                     <button
                       className={`btn btn-xs ${selectedUnit.fortified ? 'gold' : ''}`}
                       title="Укрепить для обороны и лечения (F)"
                       onClick={() => {
                         sfx.fortify();
-                        sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+                        sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision });
                       }}
                     >
                       <Icon name="shield" size={12} /> Укрепить <span className="kbd">F</span>
@@ -1840,7 +1855,7 @@ export function App() {
                         unit: selectedUnit.id,
                         revision: selectedUnit.revision,
                         enabled: !selectedUnit.autoExplore,
-                      } as Omit<Command, 'id' | 'turn'>);
+                      });
                     }}
                   >
                     <Icon name="compass" size={12} /> {selectedUnit.autoExplore ? 'Стоп' : 'Разведка'} <span className="kbd">E</span>
@@ -1851,10 +1866,10 @@ export function App() {
                     title="Пропустить ход (S)"
                     onClick={() => {
                       sfx.click();
-                      sendCommand({ type: 'SKIP', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+                      sendCommand({ type: 'SKIP', unit: selectedUnit.id, revision: selectedUnit.revision });
                     }}
                   >
-                    <Icon name="skip" size={12} /> <span className="kbd">S</span>
+                    <Icon name="skip" size={12} /> Пропуск <span className="kbd">S</span>
                   </button>
                   {unitUpgradeOpts.map((ut) => (
                     <button
@@ -1868,7 +1883,7 @@ export function App() {
                           unit: selectedUnit.id,
                           revision: selectedUnit.revision,
                           targetType: ut,
-                        } as Omit<Command, 'id' | 'turn'>);
+                        });
                       }}
                     >
                       <Icon name="upgrade" size={12} /> {UNIT_TYPES[ut].name} <span className="kbd">U</span>
@@ -1879,7 +1894,7 @@ export function App() {
                       className="btn btn-xs danger"
                       onClick={() => {
                         sfx.click();
-                        sendCommand({ type: 'DISBAND', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
+                        sendCommand({ type: 'DISBAND', unit: selectedUnit.id, revision: selectedUnit.revision });
                         setDisbandConfirmId(null);
                         setSelectedUnitId(null);
                       }}
@@ -1893,7 +1908,7 @@ export function App() {
                       aria-label="Распустить отряд"
                       onClick={() => setDisbandConfirmId(selectedUnit.id)}
                     >
-                      <Icon name="close" size={12} />
+                      <Icon name="minus" size={14} />
                     </button>
                   )}
                 </div>
@@ -1948,7 +1963,7 @@ export function App() {
                     </div>
                     <div className="ctx-sub" style={{ marginTop: 2 }}>
                       {cityShotMode
-                        ? 'Кликните по вражескому отряду в радиусе 2 (Esc — отмена)'
+                        ? 'ЛКМ — прогноз · ПКМ — выстрел · Esc — отмена'
                         : selectedCity.queue[0]
                           ? `${selectedCity.queue[0].name} (${selectedCity.queue[0].turnsLeft} х.)`
                           : selectedCity.autoBuilding
@@ -1971,14 +1986,14 @@ export function App() {
                       style={{ flex: 1, fontSize: 12.5, padding: '5px 30px 5px 9px' }}
                       value={selectedCity.profile}
                       onChange={(e) =>
-                        sendCommand({ type: 'PROFILE', city: selectedCity.id, profile: e.target.value as CityProfileId } as Omit<Command, 'id' | 'turn'>)
+                        sendCommand({ type: 'PROFILE', city: selectedCity.id, profile: e.target.value as CityProfileId })
                       }
                     >
                       {CITY_PROFILES.map((p) => (
                         <option key={p.id} value={p.id}>Фокус: {p.name}</option>
                       ))}
                     </select>
-                    {selectedCity.canShoot ? (
+                    {canShootNow(selectedCity, view, elapsedSinceViewMs) ? (
                       enemiesInRange.length > 0 ? (
                         <button
                           className={`btn btn-xs danger ${cityShotMode ? 'pulsing' : ''}`}
@@ -1990,7 +2005,7 @@ export function App() {
                           }}
                         >
                           <Icon name={cityShotMode ? 'close' : 'target'} size={13} />
-                          {cityShotMode ? 'Отмена' : `Выстрел (${enemiesInRange.length})`}
+                          {cityShotMode ? 'Отмена' : `Прицел (${enemiesInRange.length})`}
                         </button>
                       ) : (
                         <button className="btn btn-xs" style={{ minHeight: 30 }} disabled title="Врагов в радиусе 2 нет">
@@ -2138,7 +2153,7 @@ export function App() {
                             city: selectedTileObj.ownerCity!,
                             to: [selectedTileObj.q, selectedTileObj.r],
                             locked: !selectedTileObj.lockedByCity,
-                          } as Omit<Command, 'id' | 'turn'>);
+                          });
                         }}
                       >
                         <Icon name={selectedTileObj.lockedByCity ? 'unlock' : 'lock'} size={16} />
@@ -2154,7 +2169,7 @@ export function App() {
                           disabled={view.self.gold < impCost}
                           onClick={() => {
                             sfx.coin();
-                            sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'improvement' } as Omit<Command, 'id' | 'turn'>);
+                            sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'improvement' });
                           }}
                         >
                           <Icon name="production" size={16} style={{ color: 'var(--gold-bright)' }} />
@@ -2171,7 +2186,7 @@ export function App() {
                           disabled={view.self.gold < rCost}
                           onClick={() => {
                             sfx.coin();
-                            sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'road' } as Omit<Command, 'id' | 'turn'>);
+                            sendCommand({ type: 'IMPROVE', to: [selectedTileObj.q, selectedTileObj.r], kind: 'road' });
                           }}
                         >
                           <Icon name="road" size={16} />
@@ -2191,7 +2206,7 @@ export function App() {
                       onClick={() => {
                         const nearCity = view.cities.find((c) => hexDist([c.q, c.r], [selectedTileObj.q, selectedTileObj.r]) <= 2)!;
                         sfx.coin();
-                        sendCommand({ type: 'BUY_TILE', city: nearCity.id, to: [selectedTileObj.q, selectedTileObj.r] } as Omit<Command, 'id' | 'turn'>);
+                        sendCommand({ type: 'BUY_TILE', city: nearCity.id, to: [selectedTileObj.q, selectedTileObj.r] });
                       }}
                     >
                       <Icon name="gold" size={16} style={{ color: 'var(--gold-bright)' }} />
@@ -2204,86 +2219,18 @@ export function App() {
                 </div>
               </div>
             );
-          })() : view.self.freeUnitsCount > 0 ? (
+          })() : view.self.freeUnitsCount > 0 && !view.self.course ? (
             <button className="hud-panel free-unit-pill" onClick={() => cycleFreeUnit()}>
               <Icon name="next" size={14} style={{ color: 'var(--gold-bright)' }} />
-              <span>Свободных отрядов: <strong className="tabular">{view.self.freeUnitsCount}</strong></span>
+              <span>Выбрать отряд <strong className="tabular">({view.self.freeUnitsCount})</strong></span><span className="kbd">Tab</span>
             </button>
           ) : null}
 
-          {forecast && (() => {
-            const defCurHp = forecast.defenderHpAfter + forecast.attackerDamage;
-            const defMaxHp = forecast.targetKind === 'city' ? Math.max(100, defCurHp) : 100;
-            const defRemPct = Math.max(0, Math.min(100, (forecast.defenderHpAfter / defMaxHp) * 100));
-            const defLossPct = Math.max(0, Math.min(100 - defRemPct, (forecast.attackerDamage / defMaxHp) * 100));
-            const attRemPct = Math.max(0, Math.min(100, forecast.attackerHpAfter));
-            const attLossPct = Math.max(0, Math.min(100 - attRemPct, forecast.defenderDamage));
-            const outcome =
-              forecast.defenderHpAfter <= 0 && forecast.attackerHpAfter > 0
-                ? { cls: 'lethal', label: 'Уничтожит' }
-                : forecast.attackerHpAfter <= 0
-                  ? { cls: 'risky', label: 'Погибнет!' }
-                  : forecast.ranged || forecast.attackerDamage > forecast.defenderDamage * 1.25
-                    ? { cls: 'favorable', label: 'Выгодно' }
-                    : forecast.defenderDamage > forecast.attackerDamage * 1.2
-                      ? { cls: 'risky', label: 'Опасно' }
-                      : { cls: 'favorable', label: 'Размен' };
-
-            return (
-              <div className="hud-panel hud-forecast-card">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                  <div className="ctx-sub" style={{ fontSize: 11 }}>
-                    {forecast.terrainLabel}
-                    {forecast.terrainBonusPct > 0 ? ` +${forecast.terrainBonusPct}%` : ''}
-                    {forecast.riverPenalty ? ' · Река +20%' : ''}
-                    {forecast.garrisonBonus ? ' · Гарнизон +20%' : ''}
-                  </div>
-                  <span className={`forecast-outcome ${outcome.cls}`}>{outcome.label}</span>
-                </div>
-                {(forecast.flankingBonusPct > 0 || forecast.fortifyBonusPct > 0 || forecast.attackerPromoPct > 0 || forecast.defenderPromoPct > 0) && (
-                  <div className="ctx-sub" style={{ fontSize: 11, color: 'var(--gold-bright)' }}>
-                    {[
-                      forecast.flankingBonusPct > 0 ? `Фланг +${forecast.flankingBonusPct}%` : '',
-                      forecast.attackerPromoPct > 0 ? `Ат. повыш. +${forecast.attackerPromoPct}%` : '',
-                      forecast.fortifyBonusPct > 0 ? `Укрепл. +${forecast.fortifyBonusPct}%` : '',
-                      forecast.defenderPromoPct > 0 ? `Защ. повыш. +${forecast.defenderPromoPct}%` : '',
-                    ].filter(Boolean).join(' · ')}
-                  </div>
-                )}
-                <div className="forecast-hp-row">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, fontSize: 12 }}>
-                    <span>{forecast.targetName}</span>
-                    <span style={{ color: 'var(--danger-bright)' }} className="tabular">
-                      −{forecast.attackerDamage} <span className="ctx-sub">({forecast.defenderHpAfter} HP)</span>
-                    </span>
-                  </div>
-                  <div className="forecast-hp-track">
-                    <div className="forecast-hp-remain" style={{ width: `${defRemPct}%`, background: 'var(--ok)' }} />
-                    <div className="forecast-hp-loss" style={{ left: `${defRemPct}%`, width: `${defLossPct}%` }} />
-                  </div>
-                </div>
-                <div className="forecast-hp-row">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, fontSize: 12 }}>
-                    <span>{forecast.attackerName}</span>
-                    <span style={{ color: 'var(--gold-bright)' }} className="tabular">
-                      {forecast.defenderDamage > 0 ? `−${forecast.defenderDamage}` : '0'}{' '}
-                      <span className="ctx-sub">({forecast.attackerHpAfter} HP)</span>
-                    </span>
-                  </div>
-                  <div className="forecast-hp-track">
-                    <div className="forecast-hp-remain" style={{ width: `${attRemPct}%`, background: attRemPct > 35 ? 'var(--ok)' : 'var(--amber)' }} />
-                    <div className="forecast-hp-loss" style={{ left: `${attRemPct}%`, width: `${attLossPct}%` }} />
-                  </div>
-                </div>
-                {forecast.reason && <div style={{ color: 'var(--danger-bright)', fontSize: 11, fontWeight: 600 }}>{forecast.reason}</div>}
-              </div>
-            );
-          })()}
         </div>
 
         {/* BOTTOM-RIGHT: Hover Tooltip + Smart Action + Turn, Year, Timer, Ready & Minimap */}
         <div className="hud-br-stack">
-          {hoveredTileObj && hoveredTileObj.terrain && hoveredTileObj.state !== 'hidden' && (() => {
+          {!forecast && hoveredTileObj && hoveredTileObj.terrain && hoveredTileObj.state !== 'hidden' && (() => {
             const nw = hoveredTileObj.naturalWonder ? NATURAL_WONDER_BY_ID[hoveredTileObj.naturalWonder as NaturalWonderId] : null;
             const hUnit = view.units.find((u) => u.q === hoveredTileObj.q && u.r === hoveredTileObj.r);
             const hUnitSeat = hUnit ? view.seats.find((s) => s.id === hUnit.owner) : null;
@@ -2329,14 +2276,14 @@ export function App() {
                 </div>
                 {hCity && (
                   <div className="ctx-sub tabular" style={{ fontSize: 11, marginTop: 3, paddingTop: 3, borderTop: '1px solid var(--brass-line)' }}>
-                    <span style={{ color: hCityNation?.color ?? 'var(--text-main)', fontWeight: 600 }}>{hCity.name}</span>
+                    <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>{hCity.name}</span>
                     {' '}({hCityNation?.name}) · HP {hCity.hp}/{hCity.maxHp} · Сила {hCity.strength}
                     {hCity.owner !== view.mySeatId && hCitySeat ? ` · ${hCitySeat.relation === 'war' ? 'Война' : 'Мир'}` : ''}
                   </div>
                 )}
                 {hUnit && (
                   <div className="ctx-sub tabular" style={{ fontSize: 11, marginTop: 2, paddingTop: hCity ? 0 : 3, borderTop: hCity ? 'none' : '1px solid var(--brass-line)' }}>
-                    <span style={{ color: hUnitNation?.color ?? 'var(--text-main)', fontWeight: 600 }}>{hUnit.displayName}</span>
+                    <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>{hUnit.displayName}</span>
                     {' '}({hUnitNation?.name}) · HP {hUnit.hp} · {hUnit.ranged > 0 ? `${hUnit.melee}/${hUnit.ranged}` : hUnit.melee}
                     {hUnit.fortified ? ` · +${hUnit.fortifiedTurns >= 2 ? 40 : 20}%` : ''}
                     {hUnit.owner !== view.mySeatId && hUnitSeat ? ` · ${hUnitSeat.relation === 'war' ? 'Война' : 'Мир'}` : ''}
@@ -2392,13 +2339,13 @@ export function App() {
               </span>
               <button
                 className={`br-ready-btn ${view.self.ready ? 'active' : ''}`}
-                disabled={view.phase !== 'active' || !view.self.alive}
+                disabled={!connected || battleBusy || view.phase !== 'active' || !view.self.alive}
                 onClick={() => {
                   sfx.click();
-                  sendCommand({ type: 'READY', value: !view.self.ready } as Omit<Command, 'id' | 'turn'>);
+                  sendCommand({ type: 'READY', value: !view.self.ready });
                 }}
               >
-                {view.self.ready ? 'Ожидание' : 'Готов'}
+                {view.self.ready ? 'Отменить готовность' : 'Завершить ход'}
               </button>
             </div>
             <div className="br-map-row">
@@ -2443,12 +2390,12 @@ export function App() {
                       <button
                         key={s.id}
                         className="btn primary"
-                        onClick={() => sendCommand({ type: 'TAKE_BOT', targetSeat: s.id } as Omit<Command, 'id' | 'turn'>)}
+                        onClick={() => sendCommand({ type: 'TAKE_BOT', targetSeat: s.id })}
                       >
                         Занять: {NATION_BY_ID[s.nation as NationId]?.name}
                       </button>
                     ))}
-                <button className="btn gold" onClick={() => sendCommand({ type: 'OBSERVE' } as Omit<Command, 'id' | 'turn'>)}>
+                <button className="btn gold" onClick={() => sendCommand({ type: 'OBSERVE' })}>
                   Открыть карту
                 </button>
               </div>

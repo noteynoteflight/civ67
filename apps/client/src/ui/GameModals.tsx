@@ -3,6 +3,8 @@ import {
   BUILDINGS,
   CITY_PROFILES,
   COURSES,
+  orderPrice,
+  pacedCost,
   DEAL_KIND_LABELS,
   ERAS,
   GOLD_BUY_MULTIPLIER,
@@ -22,7 +24,7 @@ import {
   type PolicyBranchId,
   type ResourceId,
 } from '@veka/content';
-import type { CityDetailView, Command, Coord, PlayerView } from '@veka/protocol';
+import type { CityDetailView, Order, Coord, PlayerView } from '@veka/protocol';
 import { sfx } from '../audio/sfx';
 import { Icon, NationCrest, UnitGlyph, type IconName } from './Icons';
 
@@ -48,7 +50,7 @@ interface Props {
   onToggleSound: (v: boolean) => void;
   onHudScale: (v: number) => void;
   onClose: () => void;
-  onSend: (cmd: Omit<Command, 'id' | 'turn'>) => void;
+  onSend: (cmd: Order) => void;
   onJumpTo: (coord: Coord) => void;
   onSelectUnit: (unitId: string) => void;
   onSelectCity: (cityId: string) => void;
@@ -101,6 +103,7 @@ export function GameModals({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
+        role="dialog" aria-modal="true" aria-label={titleMeta[modal].label} data-window={modal}
         className={`modal-box ${modal === 'settings' || modal === 'chat' ? 'narrow' : modal === 'city' ? 'city-workshop' : ''}`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -160,59 +163,33 @@ export function GameModals({
                 <span className="ctx-sub">Для перехода в следующую эпоху достаточно 2 из 3 технологий текущей.</span>
               </div>
 
-              {ERAS.map((era) => {
-                const eraTechs = TECHS.filter((t) => t.era === era.id);
-                const unlocked = era.id <= view.self.era;
-                return (
-                  <div key={era.id} className="ruled-section">
-                    <div className="section-heading">
-                      <span style={{ color: unlocked ? 'var(--gold-bright)' : 'var(--text-faint)' }}>{era.name}</span>
-                      <span className="ctx-sub tabular" style={{ fontFamily: 'var(--font-sans)', fontSize: 12, fontWeight: 500 }}>
-                        Цена: {era.techCost}
-                      </span>
-                    </div>
-                    <div className="grid-3">
-                      {eraTechs.map((t) => {
-                        const done = view.self.techs.includes(t.id);
-                        const active = view.self.currentTech === t.id;
-                        const prog = (view.self.techProgress[t.id] ?? 0) + (active ? view.self.scienceStored : 0);
-                        const pct = Math.min(100, Math.round((prog / Math.max(1, t.cost)) * 100));
-                        return (
-                          <button
-                            key={t.id}
-                            className={`tile-option ${done ? 'done' : active ? 'active' : ''}`}
-                            style={{ cursor: unlocked && !done ? 'pointer' : 'default', opacity: unlocked || done ? 1 : 0.48 }}
-                            disabled={!unlocked || done}
-                            onClick={() => {
-                              sfx.click();
-                              onSend({ type: 'RESEARCH', tech: t.id } as Omit<Command, 'id' | 'turn'>);
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 6 }}>
-                              <strong style={{ fontSize: 13, color: done ? 'var(--ok-bright)' : active ? 'var(--gold-bright)' : 'var(--text-main)' }}>
-                                {t.name}
-                              </strong>
-                              {done && <Icon name="check" size={14} style={{ color: 'var(--ok-bright)' }} />}
-                              {active && !done && <span className="status-badge info">В работе</span>}
-                            </div>
-                            <div className="ctx-sub" style={{ fontSize: 11.5 }}>{t.unlocksLabel}</div>
-                            {!done && (active || prog > 0) && (
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 2 }}>
-                                <div className="hp-bar" style={{ height: 4 }}>
-                                  <div style={{ width: `${pct}%`, background: 'var(--science)' }} />
-                                </div>
-                                <div className="ctx-sub tabular" style={{ fontSize: 10.5 }}>
-                                  {Math.floor(prog)}/{t.cost} ({pct}%)
-                                </div>
-                              </div>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
+              <div className="era-grid">
+                {ERAS.map(era => {
+                  const options = TECHS.filter(t => t.era === era.id);
+                  const unlocked = era.id <= view.self.era;
+                  const count = options.filter(t => view.self.techs.includes(t.id)).length;
+                  return <section key={era.id} className={unlocked ? 'era-open' : 'era-locked'}>
+                    <h3>{era.name}<small>{unlocked ? count + ' / ' + options.length : <Icon name="lock" size={14}/>}</small></h3>
+                    {options.map(t => {
+                      const done = view.self.techs.includes(t.id);
+                      const active = view.self.currentTech === t.id;
+                      const cost = view.self.techCosts[t.id] ?? t.cost;
+                      const progress = (view.self.techProgress[t.id] ?? 0) + view.self.scienceStored;
+                      const turns = Math.max(1, Math.ceil((cost - progress) / Math.max(1,view.self.sciencePerTurn)));
+                      return <button key={t.id} disabled={!unlocked || done || active}
+                        className={'tech-node' + (active ? ' current' : done ? ' known' : '')}
+                        onClick={() => { onSend({type:'RESEARCH', tech:t.id}); onClose(); }}>
+                        <strong>{t.name}</strong>
+                        <span>{t.unlocksLabel}</span>
+                        <small>{done ? <><Icon name="check" size={14}/>Изучено</> :
+                          <><Icon name="science" size={14}/>{Math.floor(progress) || 0}/{cost}
+                            {unlocked && <b>{active ? 'Ещё ' : ''}{turns} х.</b>}</>}</small>
+                        {!done && unlocked && <progress value={Math.min(progress,cost)} max={cost}/>}
+                      </button>;
+                    })}
+                  </section>;
+                })}
+              </div>
             </>
           )}
 
@@ -237,14 +214,15 @@ export function GameModals({
                         disabled={Boolean(view.self.course) && !chosen}
                         onClick={() => {
                           sfx.tech();
-                          onSend({ type: 'COURSE', course: cid } as Omit<Command, 'id' | 'turn'>);
+                          onSend({ type: 'COURSE', course: cid });
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
                           <strong style={{ fontSize: 14 }}>{c.name}</strong>
                           {chosen && <span className="status-badge ready">Избрано</span>}
                         </div>
-                        <div className="ctx-sub" style={{ fontSize: 12 }}>{c.description}</div>
+                        <div className="ctx-sub" style={{ fontSize: 12 }}>{cid === 'tradition' ? 'Четыре старейших города получают на 25% больше излишков еды и производства зданий.' :
+                          'Поселенцы строятся на 35% быстрее. Каждый новый город получает ' + pacedCost(view,18) + ' ед. производства на старте.'}</div>
                       </button>
                     );
                   })}
@@ -275,7 +253,7 @@ export function GameModals({
                           disabled={!canBuy}
                           onClick={() => {
                             sfx.tech();
-                            onSend({ type: 'POLICY', branch: branch.id as PolicyBranchId } as Omit<Command, 'id' | 'turn'>);
+                            onSend({ type: 'POLICY', branch: branch.id as PolicyBranchId });
                           }}
                         >
                           {tier >= 3 ? 'Завершено' : `Открыть (${view.self.nextPolicyCost})`}
@@ -309,8 +287,14 @@ export function GameModals({
           )}
 
           {modal === 'city' && selectedCity && (() => {
-            const effProd = Math.max(0.5, selectedCity.netProduction);
-            const turnsFor = (cost: number) => Math.max(1, Math.ceil(cost / effProd));
+            type Kind = 'unit' | 'building' | 'wonder' | 'project';
+            const turnsFor = (kind: Kind, item: { id: string; cost: number }) => {
+              const stocks = selectedCity.productionByOrder;
+              const bonus = selectedCity.queue.length ? 0 : (stocks['bonus:start'] ?? 0) + (stocks['bonus:great_architect'] ?? 0);
+              const rate = selectedCity.productionRates[item.id === 'settler' ? 'settler' : kind];
+              const remaining = orderPrice(view, kind, item.cost) - (stocks[kind + ':' + item.id] ?? 0) - bonus;
+              return Math.max(1, Math.ceil(remaining / Math.max(.5, rate)));
+            };
             const growthTurns = selectedCity.netFood > 0
               ? Math.max(1, Math.ceil((selectedCity.foodNeeded - selectedCity.foodStored) / selectedCity.netFood))
               : null;
@@ -408,7 +392,7 @@ export function GameModals({
                           type: 'PROFILE',
                           city: selectedCity.id,
                           profile: e.target.value as CityProfileId,
-                        } as Omit<Command, 'id' | 'turn'>)
+                        })
                       }
                     >
                       {CITY_PROFILES.map((p) => (
@@ -470,7 +454,7 @@ export function GameModals({
                                       title={canRush ? 'Купить немедленно за золото' : `Нужно ${buyCost} зол.`}
                                       onClick={() => {
                                         sfx.coin();
-                                        onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: q.kind, refId: q.refId } } as Omit<Command, 'id' | 'turn'>);
+                                        onSend({ type: 'BUY_ORDER', city: selectedCity.id, queueIndex: idx, order: { kind: q.kind, refId: q.refId } });
                                       }}
                                     >
                                       <Icon name="gold" size={11} /> {buyCost}
@@ -480,7 +464,7 @@ export function GameModals({
                                     className="btn btn-xs"
                                     disabled={idx === 0}
                                     aria-label="Выше"
-                                    onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_up', index: idx } as Omit<Command, 'id' | 'turn'>)}
+                                    onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_up', index: idx })}
                                   >
                                     <Icon name="arrowUp" size={12} />
                                   </button>
@@ -488,14 +472,14 @@ export function GameModals({
                                     className="btn btn-xs"
                                     disabled={idx === selectedCity.queue.length - 1}
                                     aria-label="Ниже"
-                                    onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_down', index: idx } as Omit<Command, 'id' | 'turn'>)}
+                                    onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'move_down', index: idx })}
                                   >
                                     <Icon name="arrowDown" size={12} />
                                   </button>
                                   <button
                                     className="btn btn-xs danger"
                                     aria-label="Убрать"
-                                    onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'remove', index: idx } as Omit<Command, 'id' | 'turn'>)}
+                                    onClick={() => onSend({ type: 'QUEUE', city: selectedCity.id, action: 'remove', index: idx })}
                                   >
                                     <Icon name="close" size={12} />
                                   </button>
@@ -542,7 +526,7 @@ export function GameModals({
                       if (!onlyAvailable) return true;
                       return (!b.tech || view.self.techs.includes(b.tech)) && (!b.requiresBuilding || selectedCity.buildings.includes(b.requiresBuilding));
                     }).map((b) => {
-                      const buyCost = b.cost * GOLD_BUY_MULTIPLIER;
+                      const buyCost = orderPrice(view, 'building', b.cost) * GOLD_BUY_MULTIPLIER;
                       const techMissing = b.tech && !view.self.techs.includes(b.tech);
                       const reqMissing = b.requiresBuilding && !selectedCity.buildings.includes(b.requiresBuilding);
                       const canQueue = selectedCity.queue.length < 5 && !techMissing && !reqMissing;
@@ -564,7 +548,7 @@ export function GameModals({
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                                 <strong style={{ fontSize: 14 }}>{getBuildingDisplayName(b.id, nation)}</strong>
-                                <span className="tabular" style={{ fontSize: 12.5, color: 'var(--gold-bright)', fontWeight: 700 }}>{turnsFor(b.cost)} х.</span>
+                                <span className="tabular" style={{ fontSize: 12.5, color: 'var(--gold-bright)', fontWeight: 700 }}>{turnsFor('building', b)} х.</span>
                               </div>
                               <div className="ctx-sub" style={{ fontSize: 12, marginTop: 2 }}>{b.effectLabel}</div>
                               <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, flexWrap: 'wrap' }}>
@@ -573,7 +557,7 @@ export function GameModals({
                                     <Icon name="capital" size={10} /> Совет
                                   </span>
                                 )}
-                                <span className="ctx-sub tabular" style={{ fontSize: 11 }}>{b.cost} пр.</span>
+                                <span className="ctx-sub tabular" style={{ fontSize: 11 }}>{orderPrice(view, 'building', b.cost)} пр.</span>
                               </div>
                             </div>
                           </div>
@@ -583,10 +567,10 @@ export function GameModals({
                               disabled={!canQueue}
                               onClick={() => {
                                 sfx.click();
-                                onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'building', refId: b.id } } as Omit<Command, 'id' | 'turn'>);
+                                onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'building', refId: b.id } });
                               }}
                             >
-                              Строить ({turnsFor(b.cost)} х.)
+                              Строить ({turnsFor('building', b)} х.)
                             </button>
                             <button
                               className="btn gold"
@@ -594,7 +578,7 @@ export function GameModals({
                               title={disabledReason || 'Купить мгновенно за золото'}
                               onClick={() => {
                                 sfx.coin();
-                                onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: 'building', refId: b.id } } as Omit<Command, 'id' | 'turn'>);
+                                onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: 'building', refId: b.id } });
                               }}
                             >
                               <Icon name="gold" size={13} /> {buyCost}
@@ -613,7 +597,7 @@ export function GameModals({
                       if (u.resource && (view.self.supply[u.resource]?.available ?? 0) < 1) return false;
                       return true;
                     }).map((u) => {
-                      const buyCost = u.cost * GOLD_BUY_MULTIPLIER;
+                      const buyCost = orderPrice(view, 'unit', u.cost) * GOLD_BUY_MULTIPLIER;
                       const techMissing = u.tech && !view.self.techs.includes(u.tech);
                       const resMissing = u.resource && (view.self.supply[u.resource]?.available ?? 0) < 1;
                       const popMissing = u.id === 'settler' && selectedCity.population < 2;
@@ -636,7 +620,7 @@ export function GameModals({
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                                 <strong style={{ fontSize: 14 }}>{getUnitDisplayName(u.id, nation)}</strong>
-                                <span className="tabular" style={{ fontSize: 12.5, color: 'var(--gold-bright)', fontWeight: 700 }}>{turnsFor(u.cost)} х.</span>
+                                <span className="tabular" style={{ fontSize: 12.5, color: 'var(--gold-bright)', fontWeight: 700 }}>{turnsFor('unit', u)} х.</span>
                               </div>
                               <div className="ctx-sub" style={{ fontSize: 12, marginTop: 2 }}>
                                 {u.civilian ? 'Основать новый город (−1 житель)' : `Сила ${u.ranged > 0 ? `${u.melee}/${u.ranged}` : u.melee} · Ход ${u.moves}`}
@@ -648,7 +632,7 @@ export function GameModals({
                                     <Icon name="capital" size={10} /> Совет
                                   </span>
                                 )}
-                                <span className="ctx-sub tabular" style={{ fontSize: 11 }}>{u.cost} пр.</span>
+                                <span className="ctx-sub tabular" style={{ fontSize: 11 }}>{orderPrice(view, 'unit', u.cost)} пр.</span>
                               </div>
                             </div>
                           </div>
@@ -658,10 +642,10 @@ export function GameModals({
                               disabled={!canQueue}
                               onClick={() => {
                                 sfx.click();
-                                onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'unit', refId: u.id } } as Omit<Command, 'id' | 'turn'>);
+                                onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'unit', refId: u.id } });
                               }}
                             >
-                              Нанять ({turnsFor(u.cost)} х.)
+                              Нанять ({turnsFor('unit', u)} х.)
                             </button>
                             <button
                               className="btn gold"
@@ -669,7 +653,7 @@ export function GameModals({
                               title={lockText || 'Нанять мгновенно за золото'}
                               onClick={() => {
                                 sfx.coin();
-                                onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: 'unit', refId: u.id } } as Omit<Command, 'id' | 'turn'>);
+                                onSend({ type: 'BUY_ORDER', city: selectedCity.id, order: { kind: 'unit', refId: u.id } });
                               }}
                             >
                               <Icon name="gold" size={13} /> {buyCost}
@@ -689,10 +673,10 @@ export function GameModals({
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                               <strong style={{ fontSize: 14, color: 'var(--gold-bright)' }}>{w.name}</strong>
-                              <span className="tabular" style={{ fontSize: 12.5, color: 'var(--gold-bright)', fontWeight: 700 }}>{turnsFor(w.cost)} х.</span>
+                              <span className="tabular" style={{ fontSize: 12.5, color: 'var(--gold-bright)', fontWeight: 700 }}>{turnsFor('wonder', w)} х.</span>
                             </div>
                             <div className="ctx-sub" style={{ fontSize: 12, marginTop: 2 }}>{w.effectLabel}</div>
-                            <div className="ctx-sub tabular" style={{ fontSize: 11, marginTop: 4 }}>Чудо света · {w.cost} пр.</div>
+                            <div className="ctx-sub tabular" style={{ fontSize: 11, marginTop: 4 }}>Чудо света · {orderPrice(view, 'wonder', w.cost)} пр.</div>
                           </div>
                         </div>
                         <button
@@ -701,15 +685,21 @@ export function GameModals({
                           disabled={selectedCity.queue.length >= 5 || view.self.era < w.era}
                           onClick={() => {
                             sfx.click();
-                            onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'wonder', refId: w.id } } as Omit<Command, 'id' | 'turn'>);
+                            onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'wonder', refId: w.id } });
                           }}
                         >
-                          Возвести чудо ({turnsFor(w.cost)} х.)
+                          Возвести чудо ({turnsFor('wonder', w)} х.)
                         </button>
                       </div>
                     ))}
 
-                    {showProjects && PROJECTS.filter((p) => !onlyAvailable || p.techs.every((t) => view.self.techs.includes(t))).map((p) => (
+                    {showProjects && PROJECTS.filter(p => {
+                      if (p.id === 'world_fair' ? !view.victoryOptions.culture || view.self.worldFairCityId : !view.victoryOptions.science) return false;
+                      if (p.id === 'spaceport' && view.self.spaceportCityId) return false;
+                      if (p.requiresSpaceport && !view.self.spaceportCityId || view.self.modulesDone.includes(p.id)) return false;
+                      if (view.cities.some(c => c.queue.some(q => q.kind === 'project' && q.refId === p.id))) return false;
+                      return !onlyAvailable || p.techs.every(t => view.self.techs.includes(t));
+                    }).map((p) => (
                       <div key={p.id} className="city-build-card" style={{ borderColor: 'var(--science)' }}>
                         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                           <div className="city-build-icon" style={{ color: 'var(--science-bright)' }}>
@@ -718,10 +708,10 @@ export function GameModals({
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                               <strong style={{ fontSize: 14, color: 'var(--science-bright)' }}>{p.name}</strong>
-                              <span className="tabular" style={{ fontSize: 12.5, color: 'var(--science-bright)', fontWeight: 700 }}>{turnsFor(p.cost)} х.</span>
+                              <span className="tabular" style={{ fontSize: 12.5, color: 'var(--science-bright)', fontWeight: 700 }}>{turnsFor('project', p)} х.</span>
                             </div>
                             <div className="ctx-sub" style={{ fontSize: 12, marginTop: 2 }}>{p.effectLabel}</div>
-                            <div className="ctx-sub tabular" style={{ fontSize: 11, marginTop: 4 }}>Проект · {p.cost} пр.</div>
+                            <div className="ctx-sub tabular" style={{ fontSize: 11, marginTop: 4 }}>Проект · {orderPrice(view, 'project', p.cost)} пр.</div>
                           </div>
                         </div>
                         <button
@@ -730,10 +720,10 @@ export function GameModals({
                           disabled={selectedCity.queue.length >= 5 || !p.techs.every((t) => view.self.techs.includes(t))}
                           onClick={() => {
                             sfx.click();
-                            onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'project', refId: p.id } } as Omit<Command, 'id' | 'turn'>);
+                            onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'project', refId: p.id } });
                           }}
                         >
-                          Начать проект ({turnsFor(p.cost)} х.)
+                          Начать проект ({turnsFor('project', p)} х.)
                         </button>
                       </div>
                     ))}
@@ -777,7 +767,7 @@ export function GameModals({
                   <button
                     key={p.id}
                     className="btn btn-xs"
-                    onClick={() => onSend({ type: 'PROFILE', allCities: true, profile: p.id } as Omit<Command, 'id' | 'turn'>)}
+                    onClick={() => onSend({ type: 'PROFILE', allCities: true, profile: p.id })}
                   >
                     {p.name}
                   </button>
@@ -925,7 +915,7 @@ export function GameModals({
                               <button
                                 className="btn btn-xs"
                                 onClick={() =>
-                                  onSend({ type: 'DEAL', action: 'propose', targetSeat: s.id, kind: 'open_borders' } as Omit<Command, 'id' | 'turn'>)
+                                  onSend({ type: 'DEAL', action: 'propose', targetSeat: s.id, kind: 'open_borders' })
                                 }
                               >
                                 Границы (5 х.)
@@ -933,7 +923,7 @@ export function GameModals({
                               <button
                                 className="btn btn-xs"
                                 onClick={() =>
-                                  onSend({ type: 'DEAL', action: 'propose', targetSeat: s.id, kind: 'non_aggression' } as Omit<Command, 'id' | 'turn'>)
+                                  onSend({ type: 'DEAL', action: 'propose', targetSeat: s.id, kind: 'non_aggression' })
                                 }
                               >
                                 Пакт (5 х.)
@@ -944,7 +934,7 @@ export function GameModals({
                                     className="btn btn-xs danger"
                                     onClick={() => {
                                       sfx.attack();
-                                      onSend({ type: 'WAR', targetSeat: s.id } as Omit<Command, 'id' | 'turn'>);
+                                      onSend({ type: 'WAR', targetSeat: s.id });
                                       setWarConfirmSeat(null);
                                     }}
                                   >
@@ -961,7 +951,7 @@ export function GameModals({
                           ) : (
                             <button
                               className="btn btn-xs primary"
-                              onClick={() => onSend({ type: 'PEACE', targetSeat: s.id } as Omit<Command, 'id' | 'turn'>)}
+                              onClick={() => onSend({ type: 'PEACE', targetSeat: s.id })}
                             >
                               <Icon name="peace" size={12} /> Предложить мир
                             </button>
@@ -991,13 +981,13 @@ export function GameModals({
                             <div style={{ display: 'flex', gap: 5 }}>
                               <button
                                 className="btn btn-xs primary"
-                                onClick={() => onSend({ type: 'DEAL', action: 'accept', dealId: d.id } as Omit<Command, 'id' | 'turn'>)}
+                                onClick={() => onSend({ type: 'DEAL', action: 'accept', dealId: d.id })}
                               >
                                 Принять
                               </button>
                               <button
                                 className="btn btn-xs danger"
-                                onClick={() => onSend({ type: 'DEAL', action: 'reject', dealId: d.id } as Omit<Command, 'id' | 'turn'>)}
+                                onClick={() => onSend({ type: 'DEAL', action: 'reject', dealId: d.id })}
                               >
                                 Отклонить
                               </button>
@@ -1156,7 +1146,7 @@ export function GameModals({
                     channel: chatChannel,
                     ...(chatChannel === 'private' && chatTarget ? { targetSeat: chatTarget } : {}),
                     text,
-                  } as Omit<Command, 'id' | 'turn'>);
+                  });
                   setChatText('');
                 }}
               >
@@ -1193,13 +1183,13 @@ export function GameModals({
                 <button
                   className="btn"
                   disabled={view.extendsUsed >= 2}
-                  onClick={() => onSend({ type: 'EXTEND' } as Omit<Command, 'id' | 'turn'>)}
+                  onClick={() => onSend({ type: 'EXTEND' })}
                 >
                   +30 сек к ходу ({2 - view.extendsUsed}/2)
                 </button>
                 <button
                   className="btn"
-                  onClick={() => onSend({ type: 'PAUSE', paused: !view.paused } as Omit<Command, 'id' | 'turn'>)}
+                  onClick={() => onSend({ type: 'PAUSE', paused: !view.paused })}
                 >
                   {view.paused ? 'Возобновить матч' : 'Пауза'}
                 </button>
@@ -1212,7 +1202,7 @@ export function GameModals({
                     <label className="ctx-sub tabular">{Math.ceil(view.maxTurns / 2) + 1}–{view.maxTurns}: <input className="input" style={{ width: 64 }} type="number" min={15} max={300} value={secondHalf} onChange={(e) => setSecondHalf(Number(e.target.value))} /></label>
                     <button
                       className="btn btn-xs gold"
-                      onClick={() => onSend({ type: 'TIMER', firstHalfSec: firstHalf, secondHalfSec: secondHalf } as Omit<Command, 'id' | 'turn'>)}
+                      onClick={() => onSend({ type: 'TIMER', firstHalfSec: firstHalf, secondHalfSec: secondHalf })}
                     >
                       Сохранить
                     </button>
@@ -1243,7 +1233,7 @@ export function GameModals({
                 <div className="section-heading"><span>Горячие клавиши</span></div>
                 <div className="ruled-list">
                   <div className="ruled-row"><span><span className="kbd">WASD</span> / <span className="kbd">Стрелки</span> плавный сдвиг камеры · <span className="kbd">ЛКМ</span> выбрать / перетащить · <span className="kbd">Колесо</span> масштаб</span></div>
-                  <div className="ruled-row"><span><span className="kbd">ПКМ</span> атаковать, выстрелить городом или пройти по маршруту · <span className="kbd">Q</span> режим атаки отряда</span></div>
+                  <div className="ruled-row"><span><span className="kbd">ПКМ</span> идти или сразу атаковать · <span className="kbd">ЛКМ</span> по цели — прогноз и кнопка удара · <span className="kbd">Esc</span> отмена</span></div>
                   <div className="ruled-row"><span><span className="kbd">Tab</span> следующий свободный отряд · <span className="kbd">Space</span> центрировать выбор · <span className="kbd">G</span> к столице</span></div>
                   <div className="ruled-row"><span><span className="kbd">Y</span> слой доходов клеток · <span className="kbd">F</span> укрепить · <span className="kbd">H</span> лечить · <span className="kbd">E</span> авторазведка · <span className="kbd">B</span> основать город · <span className="kbd">S</span> пропустить · <span className="kbd">U</span> улучшить</span></div>
                   <div className="ruled-row"><span><span className="kbd">Enter</span> готовность · <span className="kbd">Esc</span> отмена прицела / закрыть окно / снять выбор</span></div>

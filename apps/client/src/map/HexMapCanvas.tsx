@@ -19,6 +19,7 @@ import {
   axialToPixel,
   computeReachableTiles,
   getCityEnemiesInRange,
+  canShootNow,
   getUnitAttackTargets,
   hexCorners,
   hexDist,
@@ -132,7 +133,6 @@ interface Props {
   onTileHover: (coord: Coord | null) => void;
 }
 
-const FOG_HIDDEN_HEX = '#0b1115';
 const FOG_HIDDEN_INT = 0x0b1115;
 const FOG_EXPLORED_ALPHA = 0.52;
 const MAP_FONT = '"IBM Plex Sans", system-ui, sans-serif';
@@ -1372,8 +1372,14 @@ function Canvas2DHexMap({
       }
     };
 
+    let hoverKey = '';
+    const clearHover = () => {
+      if (hoverKey) propsRef.current.onTileHover(null);
+      hoverKey = '';
+    };
     const onPointerMove = (e: PointerEvent) => {
       if (dragRef.current.active) {
+        clearHover();
         const dx = e.clientX - dragRef.current.startX;
         const dy = e.clientY - dragRef.current.startY;
         if (Math.hypot(dx, dy) > 7) {
@@ -1392,7 +1398,11 @@ function Canvas2DHexMap({
       }
       const wp = toWorld(e.clientX, e.clientY);
       const [q, r] = pixelToAxial(wp.x, wp.y);
+      if (e.target !== canvas) { clearHover(); return; }
+      const key = tileKey(q, r);
+      if (hoverKey === key) return;
       const exists = propsRef.current.view.tiles.some((t) => t.q === q && t.r === r);
+      hoverKey = exists ? key : '';
       propsRef.current.onTileHover(exists ? [q, r] : null);
     };
 
@@ -1400,7 +1410,7 @@ function Canvas2DHexMap({
       if (!dragRef.current.active) return;
       const moved = dragRef.current.moved;
       dragRef.current.active = false;
-      if (!moved && e.button === 0) {
+      if (!moved && e.button === 0 && e.target === canvas) {
         const wp = toWorld(e.clientX, e.clientY);
         const [q, r] = pixelToAxial(wp.x, wp.y);
         if (propsRef.current.view.tiles.some((t) => t.q === q && t.r === r)) {
@@ -1437,6 +1447,7 @@ function Canvas2DHexMap({
     };
 
     canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointerleave', clearHover);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('contextmenu', onContextMenu);
@@ -1472,8 +1483,33 @@ function Canvas2DHexMap({
 
         ctx.save();
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = FOG_HIDDEN_HEX;
+        const fog = ctx.createRadialGradient(w * .5, h * .45, 10, w * .5, h * .45, Math.max(w,h) * .64);
+        fog.addColorStop(0, '#274344');
+        fog.addColorStop(1, '#0a191e');
+        ctx.fillStyle = fog;
         ctx.fillRect(0, 0, w, h);
+        // The survey grid continues beyond the playable edge but never implies extra tiles.
+        ctx.save();
+        ctx.lineWidth = .75;
+        ctx.strokeStyle = 'rgba(214,191,131,.075)';
+        const step = cam.zoom * 96;
+        ctx.beginPath();
+        for (let i = (w / 2 - cam.x * cam.zoom) % step; i < w; i += step) { ctx.moveTo(i,0); ctx.lineTo(i,h); }
+        for (let i = (h / 2 - cam.y * cam.zoom) % step; i < h; i += step) { ctx.moveTo(0,i); ctx.lineTo(w,i); }
+        ctx.stroke();
+        ctx.translate(w * .165,h * .42);
+        const radius = Math.min(w,h) * .108;
+        ctx.strokeStyle = 'rgba(214,191,131,.13)';
+        for (const r of [radius - 4, radius, radius * 1.75]) {
+          ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI*2); ctx.stroke();
+        }
+        for (let i = 0; i < 16; i++) {
+          ctx.rotate(Math.PI/8);
+          const length = i % 4 === 3 ? radius * 1.14 : i % 2 ? radius * .78 : radius * .45;
+          ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(6,-12); ctx.lineTo(0,-length); ctx.lineTo(-6,-12); ctx.closePath(); ctx.stroke();
+          ctx.beginPath();ctx.moveTo(0,-length);ctx.lineTo(0,-radius*4);ctx.stroke();
+        }
+        ctx.restore();
 
         // Rock-steady camera transform (never shakes during combat)
         ctx.translate(w / 2 - cam.x * cam.zoom, h / 2 - cam.y * cam.zoom);
@@ -1513,28 +1549,11 @@ function Canvas2DHexMap({
 
           drawHexPath(pts);
           if (tile.state === 'hidden') {
-            ctx.fillStyle = '#121c21';
+            ctx.fillStyle = 'rgba(57,93,89,.08)';
             ctx.fill();
-            ctx.strokeStyle = 'rgba(196, 162, 98, 0.09)';
-            ctx.lineWidth = 0.85;
+            ctx.strokeStyle = 'rgba(172,191,160,.065)';
+            ctx.lineWidth = .65;
             ctx.stroke();
-            if (!lowDetail) {
-              const hv = hashHex(tile.q, tile.r, 7);
-              if (hv > 0.62) {
-                ctx.strokeStyle = 'rgba(196, 162, 98, 0.07)';
-                ctx.lineWidth = 0.7;
-                ctx.beginPath();
-                ctx.moveTo(x - 12, y + 7);
-                ctx.lineTo(x + 12, y - 7);
-                ctx.stroke();
-              } else if (hv < 0.14) {
-                ctx.strokeStyle = 'rgba(196, 162, 98, 0.06)';
-                ctx.lineWidth = 0.7;
-                ctx.beginPath();
-                ctx.arc(x, y, 6, 0, Math.PI * 2);
-                ctx.stroke();
-              }
-            }
             continue;
           }
 
@@ -1977,8 +1996,8 @@ function Canvas2DHexMap({
           ctx.save();
           drawHexPath(hexPts);
           ctx.fillStyle = isSelTile
-            ? `rgba(245, 206, 64, ${0.3 + 0.08 * pulse})`
-            : `rgba(240, 198, 56, ${0.21 + 0.07 * pulse})`;
+            ? `rgba(245, 206, 64, ${0.14 + 0.04 * pulse})`
+            : `rgba(240, 198, 56, ${0.09 + 0.03 * pulse})`;
           ctx.fill();
           // Crisp dark contrast outline + glowing warm yellow inner rim
           ctx.strokeStyle = 'rgba(10, 15, 19, 0.58)';
@@ -2056,7 +2075,7 @@ function Canvas2DHexMap({
             ctx.lineWidth = atkMode ? 3.1 : 2.6;
             ctx.stroke();
 
-            if (atkMode) {
+            if (atkMode && (!hTile || tgt.q !== hTile[0] || tgt.r !== hTile[1])) {
               const fc = previewCombatForecast(v, tileMap, selUnit, tgt.kind, tgt.id, elapsedSinceViewMs);
               if (fc && fc.canAttack) {
                 const lethal = fc.defenderHpAfter <= 0;
@@ -2117,7 +2136,7 @@ function Canvas2DHexMap({
         }
 
         // City ranged shot radius & pulsing target reticles
-        if (selCity && selCity.canShoot && (shotMode || cityEnemies.length > 0)) {
+        if (selCity && canShootNow(selCity, v, elapsedSinceViewMs) && (shotMode || cityEnemies.length > 0)) {
           for (const tile of v.tiles) {
             if (tile.state === 'hidden') continue;
             const d = hexDist([selCity.q, selCity.r], [tile.q, tile.r]);
@@ -2196,17 +2215,15 @@ function Canvas2DHexMap({
           if (selUnit && selUnit.owner === v.mySeatId && (hTile[0] !== selUnit.q || hTile[1] !== selUnit.r)) {
             const sp = axialToPixel(selUnit.q, selUnit.r);
             const dist = hexDist([selUnit.q, selUnit.r], hTile);
-            const enemyAt = v.units.find((u) => u.q === hTile[0] && u.r === hTile[1] && u.owner !== v.mySeatId);
+            const enemyAt = v.units.find((u) => !u.civilian && u.q === hTile[0] && u.r === hTile[1] && u.owner !== v.mySeatId);
             const enemyCityAt = tileMap.get(tileKey(hTile[0], hTile[1]))?.city;
-            const targetIsEnemyCity = Boolean(enemyCityAt && enemyCityAt.owner !== v.mySeatId);
+            const targetIsEnemyCity = Boolean(enemyCityAt && enemyCityAt.owner !== v.mySeatId && tileMap.get(tileKey(...hTile))?.state === 'visible');
             const isEnemyHover = Boolean((enemyAt || targetIsEnemyCity) && !selUnit.civilian);
             const isAttackInRange = isEnemyHover && dist <= Math.max(1, selUnit.range);
             if (isAttackInRange) {
-              const fc = enemyAt
-                ? previewCombatForecast(v, tileMap, selUnit, 'unit', enemyAt.id, elapsedSinceViewMs)
-                : targetIsEnemyCity
-                  ? previewCombatForecast(v, tileMap, selUnit, 'city', enemyCityAt!.id, elapsedSinceViewMs)
-                  : null;
+              const fc = targetIsEnemyCity
+                ? previewCombatForecast(v, tileMap, selUnit, 'city', enemyCityAt!.id, elapsedSinceViewMs)
+                : enemyAt ? previewCombatForecast(v, tileMap, selUnit, 'unit', enemyAt.id, elapsedSinceViewMs) : null;
 
               // Draw flanking ally arrows when melee attack gets flanking bonus
               if (fc && fc.flankingBonusPct > 0 && !fc.ranged) {
@@ -2245,7 +2262,7 @@ function Canvas2DHexMap({
                 const tag = !fc.canAttack
                   ? (fc.reason ?? 'Нельзя')
                   : lethal
-                    ? `Убьёт! −${fc.attackerDamage}${fc.ranged ? '' : ` / −${fc.defenderDamage}`}`
+                    ? `${fc.targetKind === 'city' ? 'Захват' : 'Победа'} −${fc.attackerDamage}${fc.ranged ? '' : ` / −${fc.defenderDamage}`}`
                     : selfDies
                       ? `Опасно! −${fc.attackerDamage} / −${fc.defenderDamage}`
                       : fc.ranged
@@ -2438,7 +2455,8 @@ function Canvas2DHexMap({
           ctx.restore();
 
           // Red pulsing vector crosshair when own city can shoot an enemy in range!
-          if (city.owner === v.mySeatId && city.canShoot && getCityEnemiesInRange(v, { q: tile.q, r: tile.r }).length > 0) {
+          if (city.owner === v.mySeatId && v.combatForecasts.some(f => f.attackerId === city.id &&
+            (f.canAttack || (f.blockedBy === 'cooldown' && f.cooldownLeftMs <= elapsedSinceViewMs)))) {
             ctx.save();
             ctx.fillStyle = `rgba(182, 52, 46, ${0.88 + 0.12 * pulse})`;
             ctx.strokeStyle = '#f5d4d0';
@@ -2451,20 +2469,19 @@ function Canvas2DHexMap({
             ctx.restore();
           }
 
-          const growthTag = city.turnsToGrow !== undefined ? ` +${city.turnsToGrow}х` : '';
+          const growthTag = '';
           const isCap = Boolean(city.originalCapitalOf);
           const nameLabel = `${city.name}${growthTag}`;
           ctx.font = `700 11px ${MAP_FONT}`;
-          const isAuto = Boolean(detail && detail.queue.length === 0 && detail.autoBuilding);
           const subText = city.buildingName
-            ? `${isAuto ? 'Авто: ' : ''}${city.buildingName} · ${city.buildingTurnsLeft ?? '?'}х`
+            ? `${city.buildingName} · ${city.buildingTurnsLeft ?? '?'} х.`
             : '';
           const nameW = ctx.measureText(nameLabel).width;
           const subW = subText ? ctx.measureText(subText).width : 0;
-          const bannerW = Math.max(108, nameW + 46 + (isCap ? 10 : 0), subW + 22);
+          const bannerW = Math.max(82, nameW + 46 + (isCap ? 10 : 0), subW + 22);
           const bannerH = subText ? 36 : 22;
           const bx = x - bannerW / 2;
-          const by = y + 11;
+          const by = y + 9;
 
           if (city.hp < city.maxHp || cityHpTrailsRef.current.has(city.id)) {
             const pct = Math.max(0, city.hp / Math.max(1, city.maxHp));
@@ -2536,7 +2553,7 @@ function Canvas2DHexMap({
 
           if (subText) {
             ctx.font = `600 9.5px ${MAP_FONT}`;
-            ctx.fillStyle = isAuto ? '#a69d8b' : '#d4ba7c';
+            ctx.fillStyle = detail?.autoBuilding && !detail.queue.length ? '#d3d3bd' : '#f0d398';
             ctx.fillText(subText, x, by + 27.5);
 
             if (detail?.queue[0]) {
@@ -2618,8 +2635,8 @@ function Canvas2DHexMap({
             }
 
             const hasCity = Boolean(tileMap.get(tileKey(u.q, u.r))?.city);
-            const ox = list.length > 1 ? (idx === 0 ? -12 : 12) : 0;
-            const oy = hasCity ? -17 : -3;
+            const ox = list.length > 1 ? (idx === 0 ? -21 : 21) : hasCity ? -23 : 0;
+            const oy = hasCity ? -23 : -3;
             const ux = base.x + ox + lungeX;
             const uy = base.y + oy + lungeY;
 
@@ -2795,12 +2812,12 @@ function Canvas2DHexMap({
         // 5. Focus ripple (clicking notification or cycling units)
         if (pulseRef.current) {
           const dt = now - pulseRef.current.startTime;
-          if (dt < 1200) {
-            const k = dt / 1200;
+          if (dt < 480) {
+            const k = dt / 480;
             ctx.save();
             ctx.strokeStyle = pulseRef.current.color;
-            ctx.globalAlpha = 1 - k;
-            ctx.lineWidth = 4 - 2.5 * k;
+            ctx.globalAlpha = (1 - k) * .55;
+            ctx.lineWidth = 2 - k;
             ctx.beginPath();
             ctx.arc(pulseRef.current.x, pulseRef.current.y, 16 + k * 48, 0, Math.PI * 2);
             ctx.stroke();
@@ -2896,6 +2913,7 @@ function Canvas2DHexMap({
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       window.removeEventListener('resize', resize);
       canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerleave', clearHover);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('contextmenu', onContextMenu);

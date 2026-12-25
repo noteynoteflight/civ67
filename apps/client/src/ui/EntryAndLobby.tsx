@@ -3,6 +3,7 @@ import {
   MAP_SIZE_PRESETS,
   MAP_TYPES,
   MAX_TURNS,
+  TURN_PRESETS,
   NATIONS,
   NATION_BY_ID,
   RESOURCE_DENSITIES,
@@ -36,6 +37,16 @@ interface EntryProps {
   onJoinExisting: () => void;
 }
 
+// Engraved silhouettes distinguish the six world layouts, without revealing a generated seed.
+const reliefs: Record<string,string> = {
+  continents: 'M3 7L10 3L19 4L21 7L15 9L17 13L12 21L9 18L10 13L4 12Z M23 7L28 3L38 5L41 10L35 12L34 17L28 19L24 15L27 12L22 10Z',
+  pangaea: 'M4 12L8 6L16 6L20 2L30 4L33 8L41 11L36 18L25 17L22 21L15 17L9 19L7 15Z',
+  archipelago: 'M4 8L11 4L14 9L7 12Z M14 14L19 12L21 18L15 20Z M21 5L25 2L29 6L24 9Z M28 13L37 8L40 14L34 15L32 21L28 18Z M5 18L8 16L10 19L6 21Z',
+  inland_sea: 'M4 5L16 3L26 5L36 3L40 9L38 19L29 21L17 18L9 21L3 16Z M13 9L22 7L33 10L30 15L23 14L16 16L10 12Z',
+  highlands: 'M1 19L10 6L15 12L22 2L29 12L34 7L43 19Z M16 13L22 5L26 12L22 10L20 13L19 10Z',
+  twin_worlds: 'M1 7L9 2L17 4L20 11L17 16L15 21L6 19L4 14Z M25 5L36 3L42 9L40 16L32 21L25 18L23 12L26 9Z',
+};
+
 function makeSeedCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = '';
@@ -66,11 +77,11 @@ export function EntryFolioScreen(p: EntryProps) {
         <section className="atlas-folio">
           <header className="atlas-masthead">
             <div className="atlas-title-row">
-              <h1>ВЕКА</h1>
-              <span className="atlas-edition">Одновременная 4X-стратегия</span>
+              <h1>Века</h1>
+              <span className="atlas-edition">Одновременные ходы · 2–8 держав</span>
             </div>
             <p className="atlas-lead">
-              От первых поселений до космической эпохи. {NATIONS.length} держав с уникальными бонусами, отрядами и постройками.
+              Выберите державу и проведите её через пять эпох.
             </p>
           </header>
 
@@ -85,12 +96,13 @@ export function EntryFolioScreen(p: EntryProps) {
               />
             </label>
             <div className="atlas-field" style={{ minWidth: 180 }}>
-              <span>Темп (ходов)</span>
+              <span>Лимит ходов</span>
               <div className="atlas-pills">
-                {[60, 90, 120, 200].map((v) => (
+                {TURN_PRESETS.map((v) => (
                   <button
                     key={v}
                     type="button"
+                    aria-pressed={p.maxTurns === v}
                     className={`atlas-pill tabular ${p.maxTurns === v ? 'active' : ''}`}
                     onClick={() => {
                       p.setMaxTurns(v);
@@ -124,6 +136,7 @@ export function EntryFolioScreen(p: EntryProps) {
               <button
                 key={n.id}
                 type="button"
+                aria-pressed={p.pickedNation === n.id}
                 className={`atlas-nation-btn ${p.pickedNation === n.id ? 'selected' : ''}`}
                 style={{ '--nation-col': n.color } as React.CSSProperties}
                 onClick={() => {
@@ -173,7 +186,7 @@ export function EntryFolioScreen(p: EntryProps) {
             <input
               className="atlas-input"
               style={{ flex: 1, minWidth: 120 }}
-              placeholder="Инвайт-код"
+              placeholder="Код приглашения"
               value={p.joinInvite}
               onChange={(e) => p.setJoinInvite(e.target.value.toUpperCase())}
             />
@@ -216,10 +229,14 @@ export function EntryFolioScreen(p: EntryProps) {
                 <button
                   key={mt.id}
                   type="button"
+                  aria-pressed={p.modifiers.mapType === mt.id}
                   title={mt.description}
                   className={`atlas-pill ${p.modifiers.mapType === mt.id ? 'active' : ''}`}
                   onClick={() => setMod('mapType', mt.id)}
                 >
+                  <svg className="map-cut" viewBox="0 0 44 24" aria-hidden="true">
+                    <path d={reliefs[mt.id]} fill="currentColor" fillRule="evenodd"/>
+                  </svg>
                   {mt.name}
                 </button>
               ))}
@@ -233,7 +250,7 @@ export function EntryFolioScreen(p: EntryProps) {
 
           <div className="atlas-row-inline">
             <div className="atlas-field" style={{ flex: 1 }}>
-              <span>Соперников-ботов: <strong className="tabular">{p.botCount}</strong></span>
+              <span>Соперники · боты <strong className="tabular">{p.botCount}</strong></span>
               <input
                 className="atlas-range"
                 type="range"
@@ -522,10 +539,7 @@ export function CustomLobbyScreen(p: LobbyProps) {
                 <label className="atlas-field">
                   <span>Ходов</span>
                   <select className="atlas-select" value={lobbyMaxTurns} onChange={(e) => p.onConfig({ maxTurns: Number(e.target.value) })}>
-                    <option value={60}>60</option>
-                    <option value={90}>90</option>
-                    <option value={120}>120</option>
-                    <option value={200}>200</option>
+                    {TURN_PRESETS.map(t => <option key={t} value={t}>{t}</option>)}
                   </select>
                 </label>
                 <label className="atlas-field">
