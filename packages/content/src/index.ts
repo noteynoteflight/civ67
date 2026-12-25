@@ -1,5 +1,33 @@
-export const RULES_VERSION = 2 as const;
+export const RULES_VERSION = 3 as const;
 export const MAX_TURNS = 120 as const;
+export const TURN_PRESETS = [60, 90, MAX_TURNS, 160, 200] as const;
+export type Pace = { rulesVersion: number; maxTurns: number };
+
+// Only new games adopt the tempo curve. v2 saves used the same prices at every length.
+export function turnScale(game: Pace): number {
+  return game.rulesVersion < 3 ? 1 : Math.max(0.5, game.maxTurns / MAX_TURNS);
+}
+
+export function pacedCost(game: Pace, base: number): number {
+  return Math.max(1, Math.round(base * turnScale(game)));
+}
+
+// Later discoveries absorb the population and university boom. An extra city
+// still pays for itself once developed. No cap on cities or minimum win turn.
+export function researchPrice(game: Pace, era: number, base: number, cities: number): number {
+  if (game.rulesVersion < 3) return base;
+  const eraMultiplier = [1, 1.38, 2.35, 3.65, 2.5][era] ?? 1;
+  // Long games have more time for map exploration, gold purchases and trade.
+  const lateGrowth = 1 + Math.max(0, turnScale(game) - 1) * Math.min(era, 3) * 0.075;
+  return pacedCost(game, base * eraMultiplier * lateGrowth * (1 + 0.12 * Math.max(0, cities - 4)));
+}
+
+export function orderPrice(game: Pace, kind: 'unit' | 'building' | 'project' | 'wonder', base: number): number {
+  if (game.rulesVersion < 3) return base;
+  // More tactical opportunities on long maps, even as infrastructure slows down.
+  if (kind === 'unit') return Math.round(base * (1 + (turnScale(game) - 1) * 0.75));
+  return pacedCost(game, base * (kind === 'project' ? 1.45 : 1));
+}
 export const DEFAULT_TURN_DURATIONS: readonly number[] = [
   ...Array<number>(40).fill(45),
   ...Array<number>(40).fill(60),

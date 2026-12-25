@@ -5,6 +5,8 @@ import {
   RESOURCES,
   UNIT_TYPES,
   getUnitStats,
+  pacedCost,
+  TECHS,
 } from '@veka/content';
 import type {
   CityDetailView,
@@ -25,6 +27,7 @@ import {
   getOrderCostAndName,
   getOrderEffectiveProduction,
   getSeatResources,
+  getTechEffectiveCost,
   pickAutoBuilding,
 } from '../economy/economy.js';
 import { tileKey } from '../map/hex.js';
@@ -83,6 +86,9 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
     citiesByCoord.set(tileKey(c.q, c.r), c);
   }
 
+  const cityYields = new Map(Array.from(citiesByCoord.values())
+    .filter(city => city.owner === seatId)
+    .map(city => [city.id, computeCityYields(state, city)]));
   const tiles: TileView[] = [];
   for (const tile of Object.values(state.tiles)) {
     const key = tileKey(tile.q, tile.r);
@@ -104,32 +110,10 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
     const liveCity = citiesByCoord.get(key);
     if (isVis && liveCity) {
       let turnsToGrow: number | undefined;
-      let buildingName: string | null = null;
-      let buildingTurnsLeft: number | null = null;
       if (liveCity.owner === seatId) {
-        const cy = computeCityYields(state, liveCity);
-        const need = getFoodNeededForGrowth(liveCity.population);
+        const cy = cityYields.get(liveCity.id)!;
+        const need = getFoodNeededForGrowth(liveCity.population, state);
         if (cy.netFood > 0) turnsToGrow = Math.max(1, Math.ceil((need - liveCity.foodStored) / cy.netFood));
-        const activeOrder = liveCity.queue[0];
-        if (activeOrder) {
-          const meta = getOrderCostAndName(seat, activeOrder.kind, activeOrder.refId);
-          if (meta) {
-            const inv = liveCity.productionByOrder[`${activeOrder.kind}:${activeOrder.refId}`] ?? 0;
-            const eff = Math.max(0.5, getOrderEffectiveProduction(state, liveCity, activeOrder.kind, activeOrder.refId, cy.production));
-            buildingName = meta.name;
-            buildingTurnsLeft = Math.max(1, Math.ceil((meta.cost - inv) / eff));
-          }
-        } else {
-          const autoB = pickAutoBuilding(state, liveCity);
-          if (autoB) {
-            const meta = getOrderCostAndName(seat, 'building', autoB);
-            if (meta) {
-              const eff = Math.max(0.5, getOrderEffectiveProduction(state, liveCity, 'building', autoB, cy.production));
-              buildingName = meta.name;
-              buildingTurnsLeft = Math.max(1, Math.ceil(meta.cost / eff));
-            }
-          }
-        }
       }
       citySnap = {
         id: liveCity.id,
@@ -151,7 +135,6 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
           (liveCity.lastShotAt === 0 || nowMs >= liveCity.lastShotAt + ATTACK_COOLDOWN_MS),
         strength: getCityStrength(state, liveCity),
         ...(turnsToGrow !== undefined ? { turnsToGrow } : {}),
-        ...(buildingName !== null ? { buildingName, buildingTurnsLeft } : {}),
       };
     } else if (!isVis && seat.rememberedCities[key]) {
       const rem = seat.rememberedCities[key]!;
@@ -226,36 +209,32 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
   const cities: CityDetailView[] = [];
   for (const c of Object.values(state.cities)) {
     if (c.owner !== seatId) continue;
-    const y = computeCityYields(state, c);
-    const queue = c.queue.map((item) => {
-      const meta = getOrderCostAndName(seat, item.kind, item.refId) ?? { cost: 10, name: item.refId };
-      const invested = c.productionByOrder[`${item.kind}:${item.refId}`] ?? 0;
-      const eff = Math.max(0.5, getOrderEffectiveProduction(state, c, item.kind, item.refId, y.production));
-      const turnsLeft = Math.max(1, Math.ceil((meta.cost - invested) / eff));
-      return {
-        kind: item.kind,
-        refId: item.refId,
-        name: meta.name,
-        cost: meta.cost,
-        invested,
-        turnsLeft,
-      };
-    });
-
+    const y = cityYields.get(c.id)!;
+    const stocks = { ...c.productionByOrder };
+    let carry = (stocks['bonus:start'] ?? 0) + (stocks['bonus:great_architect'] ?? 0);
+    let elapsed = 0;
+    const estimate = (item: MatchState['cities'][string]['queue'][number]) => {
+      const meta = getOrderCostAndName(seat, item.kind, item.refId, state);
+      if (!meta) throw new Error('Unknown city order ' + item.refId);
+      const key = item.kind + ':' + item.refId;
+      const invested = (stocks[key] ?? 0) + carry;
+      // Each saved stock can apply only once, even to repeated unit orders.
+      stocks[key] = 0;
+      const eff = getOrderEffectiveProduction(state, c, item.kind, item.refId, y.production);
+      const duration = Math.max(1, Math.ceil((Math.round((meta.cost - invested) * 100)) / Math.max(1, Math.round(eff * 100))));
+      elapsed += duration;
+      carry = Math.max(0, Math.round((invested + duration * eff - meta.cost) * 100) / 100);
+      return { ...item, ...meta, invested, turnsLeft: elapsed };
+    };
+    const queue = c.queue.map(estimate);
     const autoB = c.queue.length === 0 ? pickAutoBuilding(state, c) : null;
-    const autoMeta = autoB ? getOrderCostAndName(seat, 'building', autoB) : null;
-    const autoBuilding = autoB && autoMeta
-      ? {
-          kind: 'building' as const,
-          refId: autoB,
-          name: autoMeta.name,
-          cost: autoMeta.cost,
-          turnsLeft: Math.max(
-            1,
-            Math.ceil(autoMeta.cost / Math.max(0.5, getOrderEffectiveProduction(state, c, 'building', autoB, y.production))),
-          ),
-        }
-      : null;
+    const autoBuilding = autoB ? estimate({ kind: 'building', refId: autoB }) : null;
+    const current = queue[0] ?? autoBuilding;
+    const cityTile = tiles.find(tile => tile.city?.id === c.id);
+    if (cityTile?.city && current) {
+      cityTile.city.buildingName = current.name;
+      cityTile.city.buildingTurnsLeft = current.turnsLeft;
+    }
 
     cities.push({
       id: c.id,
@@ -270,9 +249,9 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       hp: c.hp,
       maxHp: c.maxHp,
       foodStored: c.foodStored,
-      foodNeeded: getFoodNeededForGrowth(c.population),
+      foodNeeded: getFoodNeededForGrowth(c.population, state),
       cultureStored: c.cultureStored,
-      cultureNeeded: BORDER_CULTURE_STEP,
+      cultureNeeded: pacedCost(state, BORDER_CULTURE_STEP),
       netFood: y.netFood,
       netProduction: y.production,
       netGold: y.gold,
@@ -283,6 +262,14 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       wonders: c.wonders.slice(),
       projectsCompleted: c.projectsCompleted.slice(),
       queue,
+      productionByOrder: { ...c.productionByOrder },
+      productionRates: {
+        building: getOrderEffectiveProduction(state, c, 'building', 'granary', y.production),
+        wonder: getOrderEffectiveProduction(state, c, 'wonder', 'gardens', y.production),
+        project: y.production,
+        unit: getOrderEffectiveProduction(state, c, 'unit', 'warrior', y.production),
+        settler: getOrderEffectiveProduction(state, c, 'unit', 'settler', y.production),
+      },
       autoBuilding,
       workedTiles: c.workedTiles.slice(),
       lockedTiles: c.lockedTiles.slice(),
@@ -368,6 +355,11 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
     secondHalfSec: state.secondHalfSec,
     hostSeatId: state.hostSeatId,
     mySeatId: seatId,
+    victoryOptions: {
+      science: state.modifiers?.victoryScience ?? true,
+      culture: state.modifiers?.victoryCulture ?? true,
+      conquest: state.modifiers?.victoryConquest ?? true,
+    },
     observing: seat.observing,
     canTakeBot,
     mapWidth: state.width,
@@ -392,11 +384,12 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       },
       currentTech: seat.currentTech,
       techProgress: { ...seat.techProgress },
+      techCosts: Object.fromEntries(TECHS.map(t => [t.id, getTechEffectiveCost(state, seatId, t.id)])),
       techs: seat.techs.slice(),
       era: seat.era,
       course: seat.course,
       policies: { ...seat.policies },
-      nextPolicyCost: getNextPolicyCost(seat),
+      nextPolicyCost: getNextPolicyCost(seat, state),
       supply,
       luxuries,
       tradeRoutesUsed: getActiveTradeRoutesForSeat(state, seatId),

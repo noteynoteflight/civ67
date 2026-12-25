@@ -27,6 +27,8 @@ import {
   UNIT_TYPES,
   WONDER_BY_ID,
   getBuyTileCost,
+  orderPrice,
+  pacedCost,
   getUnitDisplayName,
   type BuildingId,
   type EraId,
@@ -266,7 +268,7 @@ function nextCityName(state: MatchState, seat: SeatState): string {
 export function createMatch(config: MatchConfig, seed: string): MatchState {
   const nowMs = config.startTimeMs ?? 0;
   const firstHalfSec = config.firstHalfSec ?? DEFAULT_TURN_DURATIONS[0]!;
-  const secondHalfSec = config.secondHalfSec ?? DEFAULT_TURN_DURATIONS[20]!;
+  const secondHalfSec = config.secondHalfSec ?? DEFAULT_TURN_DURATIONS[DEFAULT_TURN_DURATIONS.length - 1]!;
   const maxTurns = config.maxTurns ?? MAX_TURNS;
   const modifiers: GameModifiers = { ...DEFAULT_GAME_MODIFIERS, ...(config.modifiers ?? {}) };
   const generated = generateMap(config.seats.length, seed, config.mapWidth, config.mapHeight, {
@@ -307,7 +309,7 @@ export function createMatch(config: MatchConfig, seed: string): MatchState {
       scienceStored: 0,
       cultureStored: 0,
       goldenAgePoints: 0,
-      goldenAgeNeeded: GOLDEN_AGE_BASE_COST,
+      goldenAgeNeeded: pacedCost({ maxTurns, rulesVersion: RULES_VERSION }, GOLDEN_AGE_BASE_COST),
       goldenAgeTurns: 0,
       goldenAgesTriggered: 0,
       currentTech: 'writing',
@@ -777,8 +779,28 @@ function advanceSeatEra(seat: SeatState): void {
   }
 }
 
+// Copy mutable state only. Closed-turn receipts and previous history points are
+// append-only. Re-cloning every receipt per command used to dominate late turns.
+function copyMatch(source: MatchState, copyTiles: boolean): MatchState {
+  const seats = Object.fromEntries(source.seatOrder.map(id => [id, { ...source.seats[id]!, history: [] }]));
+  const state: MatchState = structuredClone({
+    ...source, seats, feed: [], tiles: {}, commandLog: {}, earlierCommands: [],
+  });
+  for (const id of source.seatOrder) state.seats[id]!.history = source.seats[id]!.history.slice();
+  state.feed = source.feed.slice();
+  state.commandLog = { ...source.commandLog };
+  state.earlierCommands = source.earlierCommands ?? [];
+  if (copyTiles) {
+    for (const key in source.tiles) {
+      // The immutable river edges are generated once at map creation.
+      state.tiles[key] = { ...source.tiles[key]! };
+    }
+  } else state.tiles = source.tiles;
+  return state;
+}
+
 export function closeTurn(inputState: MatchState, nowMs: number): { state: MatchState; events: FeedEntryView[] } {
-  const state = structuredClone(inputState);
+  const state = copyMatch(inputState, true);
   if (state.phase === 'ended') return { state, events: [] };
   const events: FeedEntryView[] = [];
 
@@ -825,8 +847,8 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
       if (seat.goldenAgePoints >= seat.goldenAgeNeeded) {
         seat.goldenAgePoints -= seat.goldenAgeNeeded;
         seat.goldenAgesTriggered += 1;
-        seat.goldenAgeNeeded = GOLDEN_AGE_BASE_COST + seat.goldenAgesTriggered * GOLDEN_AGE_STEP_COST;
-        seat.goldenAgeTurns = seat.nation === 'persia' ? GOLDEN_AGE_DURATION + 4 : GOLDEN_AGE_DURATION;
+        seat.goldenAgeNeeded = pacedCost(state, GOLDEN_AGE_BASE_COST + seat.goldenAgesTriggered * GOLDEN_AGE_STEP_COST);
+        seat.goldenAgeTurns = pacedCost(state, GOLDEN_AGE_DURATION + (seat.nation === 'persia' ? 4 : 0));
         events.push(
           pushFeed(
             state,
@@ -875,7 +897,7 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
 
       // Growth / starvation
       city.foodStored = floorCents(city.foodStored + y.netFood);
-      const needFood = getFoodNeededForGrowth(city.population);
+      const needFood = getFoodNeededForGrowth(city.population, state);
       if (city.foodStored >= needFood) {
         city.foodStored = floorCents(city.foodStored - needFood);
         city.population += 1;
@@ -891,10 +913,11 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
 
       // Border expansion (BORDER_CULTURE_STEP local culture per tile)
       city.cultureStored = floorCents(city.cultureStored + y.culture);
-      if (city.cultureStored >= BORDER_CULTURE_STEP) {
+      const borderCost = pacedCost(state, BORDER_CULTURE_STEP);
+      if (city.cultureStored >= borderCost) {
         const tileCoord = pickNextBorderTile(state, city);
         if (tileCoord) {
-          city.cultureStored = floorCents(city.cultureStored - BORDER_CULTURE_STEP);
+          city.cultureStored = floorCents(city.cultureStored - borderCost);
           claimTileForCity(state, city, tileCoord[0], tileCoord[1]);
           events.push(pushFeed(state, 'city', `${city.name}: границы расширились.`, tileCoord, [sid]));
         }
@@ -912,19 +935,15 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
       const bonusArch = city.productionByOrder['bonus:great_architect'] ?? 0;
       const bonusPool = bonusStart + bonusArch;
 
-      if (city.queue.length === 0) {
-        const autoB = pickAutoBuilding(state, city);
-        if (autoB) {
-          city.queue.push({ kind: 'building', refId: autoB });
-        } else {
-          // Empty queue converts 2 prod to 1 gold
-          seat.gold = floorCents(seat.gold + y.production / 2);
-          continue;
-        }
+      // Profile decisions are never inserted into the five manual slots.
+      // Stocks are per order, so changing priority preserves unfinished work.
+      const autoB = city.queue.length === 0 ? pickAutoBuilding(state, city) : null;
+      const active = city.queue[0] ?? (autoB ? { kind: 'building' as const, refId: autoB } : null);
+      if (!active) {
+        seat.gold = floorCents(seat.gold + y.production / 2);
+        continue;
       }
-
-      const active = city.queue[0]!;
-      const meta = getOrderCostAndName(seat, active.kind, active.refId);
+      const meta = getOrderCostAndName(seat, active.kind, active.refId, state);
       if (!meta) {
         city.queue.shift();
         continue;
@@ -1136,6 +1155,10 @@ export function closeTurn(inputState: MatchState, nowMs: number): { state: Match
 
   // 10. Advance turn if match continues
   if ((state.phase as string) !== 'ended') {
+    if (Object.keys(state.commandLog).length) {
+      state.earlierCommands = [...(state.earlierCommands ?? []), state.commandLog];
+      state.commandLog = {};
+    }
     state.turn += 1;
     state.extendsUsed = 0;
     state.deadlineMs = nowMs + getTurnDurationMs(state, state.turn);
@@ -1197,7 +1220,12 @@ export function applyCommand(
   command: Command,
   nowMs: number,
 ): ApplyResult {
-  let state = structuredClone(inputState);
+  // A single step can change tiles only when entering ruins. The default
+  // for new commands is a writable copy, never a shared map.
+  const readOnlyMap = command.type === 'MOVE'
+    ? !inputState.tiles[tileKey(...command.to)]?.ruins
+    : ['READY', 'SKIP', 'FORTIFY', 'PROMOTE', 'AUTO_EXPLORE', 'RESEARCH', 'QUEUE', 'POLICY', 'COURSE', 'CHAT', 'CITY_SHOT', 'UPGRADE'].includes(command.type);
+  let state = copyMatch(inputState, !readOnlyMap);
   let turnClosed = false;
   const events: FeedEntryView[] = [];
 
@@ -1212,13 +1240,14 @@ export function applyCommand(
 
   // Idempotency check BEFORE turn boundary so retries of accepted commands after turn change still work!
   const logKey = `${actorId}:${command.id}`;
-  const existing = state.commandLog[logKey];
+  const existing = state.commandLog[logKey] ?? state.earlierCommands?.find(page => page[logKey])?.[logKey];
   if (existing) {
     const hash = canonicalCommandHash(command);
     if (existing.hash === hash) {
       return { state, receipt: existing.receipt, events: [] };
     }
-    const receipt = makeReceipt(state, seat, command, false, 'ID_CONFLICT', 'Конфликт идентификатора команды');
+    const receipt: Receipt = { id: command.id, seq: ++seat.localSeq, ok: false,
+      error: 'ID_CONFLICT', message: 'Конфликт идентификатора команды' };
     return { state, receipt, events: [] };
   }
 
@@ -1713,12 +1742,18 @@ export function applyCommand(
     case 'BUY_ORDER': {
       const city = state.cities[command.city];
       if (!city || city.owner !== actorId) return fail(state, currentSeat, command, 'NOT_OWNER', 'Чужой город');
+      if (command.queueIndex !== undefined) {
+        const queued = city.queue[command.queueIndex];
+        if (queued?.kind !== command.order.kind || queued.refId !== command.order.refId) {
+          return fail(state, currentSeat, command, 'STALE', 'Очередь изменилась. Выберите заказ заново');
+        }
+      }
       if (command.order.kind !== 'building' && command.order.kind !== 'unit') {
         return fail(state, currentSeat, command, 'INVALID_COMMAND', 'За золото покупаются только здания и отряды');
       }
-      const err = validateQueueOrder(state, currentSeat, city, command.order.kind, command.order.refId);
+      const err = validateQueueOrder(state, currentSeat, city, command.order.kind, command.order.refId, true);
       if (err) return fail(state, currentSeat, command, err.code, err.message);
-      const meta = getOrderCostAndName(currentSeat, command.order.kind, command.order.refId);
+      const meta = getOrderCostAndName(currentSeat, command.order.kind, command.order.refId, state);
       if (!meta) return fail(state, currentSeat, command, 'INVALID_COMMAND', 'Неизвестный объект');
       const goldCost = meta.cost * GOLD_BUY_MULTIPLIER;
       if (currentSeat.gold < goldCost) {
@@ -1733,6 +1768,7 @@ export function applyCommand(
           city.hp += 40;
         }
         city.queue = city.queue.filter((q) => !(q.kind === 'building' && q.refId === bId));
+        delete city.productionByOrder[`building:${bId}`];
         currentSeat.gold = floorCents(currentSeat.gold - goldCost);
         events.push(pushFeed(state, 'city', `${city.name}: куплено «${meta.name}» за ${goldCost} зол.`, [city.q, city.r], [actorId]));
       } else {
@@ -1745,6 +1781,7 @@ export function applyCommand(
           assignWorkersForCity(state, city);
         }
         createUnit(state, actorId, uType, spawnTile[0], spawnTile[1]);
+        if (command.queueIndex !== undefined) city.queue.splice(command.queueIndex, 1);
         currentSeat.gold = floorCents(currentSeat.gold - goldCost);
         events.push(pushFeed(state, 'city', `${city.name}: нанят «${meta.name}» за ${goldCost} зол.`, [city.q, city.r], [actorId]));
       }
@@ -1769,7 +1806,7 @@ export function applyCommand(
       const tile = state.tiles[tileKey(unit.q, unit.r)];
       const onOwn = tile?.ownerCity ? state.cities[tile.ownerCity]?.owner === actorId : false;
       if (!onOwn) return fail(state, currentSeat, command, 'INVALID_COMMAND', 'Только на своей земле');
-      const cost = Math.max(0, nextDef.cost - curDef.cost);
+      const cost = Math.max(0, orderPrice(state, 'unit', nextDef.cost) - orderPrice(state, 'unit', curDef.cost));
       if (currentSeat.gold < cost) return fail(state, currentSeat, command, 'NO_FUNDS', 'Недостаточно золота');
       if (nextDef.resource) {
         const { supply } = getSeatResources(state, actorId);
@@ -1794,7 +1831,7 @@ export function applyCommand(
       if (unit.revision !== command.revision) return fail(state, currentSeat, command, 'STALE', 'Отряд изменился');
       const check = canFoundCityAt(state, actorId, unit.q, unit.r);
       if (!check.ok) return fail(state, currentSeat, command, 'CANNOT_FOUND', check.reason);
-      const startProd = currentSeat.course === 'expansion' ? 18 : 0;
+      const startProd = currentSeat.course === 'expansion' ? pacedCost(state, 18) : 0;
       const name = nextCityName(state, currentSeat);
       createCity(state, actorId, unit.q, unit.r, false, name, startProd);
       delete state.units[unit.id];
@@ -1972,7 +2009,7 @@ export function applyCommand(
       if (!POLICY_BRANCH_BY_ID[branch]) return fail(state, currentSeat, command, 'INVALID_COMMAND', 'Неизвестная ветка');
       const curTier = currentSeat.policies[branch] ?? 0;
       if (curTier >= 3) return fail(state, currentSeat, command, 'ALREADY_BUILT', 'Ветка завершена');
-      const cost = getNextPolicyCost(currentSeat);
+      const cost = getNextPolicyCost(currentSeat, state);
       if (currentSeat.cultureStored < cost) return fail(state, currentSeat, command, 'NO_FUNDS', `Нужно ${cost} культуры`);
       currentSeat.cultureStored = floorCents(currentSeat.cultureStored - cost);
       currentSeat.policies[branch] = curTier + 1;
@@ -2155,12 +2192,13 @@ function validateQueueOrder(
   city: CityState,
   kind: 'building' | 'unit' | 'wonder' | 'project',
   refId: string,
+  buying = false,
 ): { code: ErrorCode; message: string } | null {
   if (kind === 'building') {
     const def = BUILDING_BY_ID[refId as BuildingId];
     if (!def) return { code: 'INVALID_COMMAND', message: 'Неизвестное здание' };
     if (city.buildings.includes(def.id)) return { code: 'ALREADY_BUILT', message: 'Уже построено' };
-    if (city.queue.some((q) => q.kind === 'building' && q.refId === def.id)) return { code: 'ALREADY_BUILT', message: 'Уже в очереди' };
+    if (!buying && city.queue.some((q) => q.kind === 'building' && q.refId === def.id)) return { code: 'ALREADY_BUILT', message: 'Уже в очереди' };
     if (def.tech && !seat.techs.includes(def.tech)) return { code: 'REQUIREMENT_NOT_MET', message: 'Нужна технология' };
     if (def.requiresBuilding && !city.buildings.includes(def.requiresBuilding)) return { code: 'REQUIREMENT_NOT_MET', message: 'Нужно предыдущее здание' };
     if (def.coastalOnly && !isCoastalCity(state, city.q, city.r)) return { code: 'REQUIREMENT_NOT_MET', message: 'Нужно побережье' };
@@ -2187,6 +2225,12 @@ function validateQueueOrder(
   if (kind === 'project') {
     const def = PROJECT_BY_ID[refId as ProjectId];
     if (!def) return { code: 'INVALID_COMMAND', message: 'Неизвестный проект' };
+    const enabled = def.id === 'world_fair' ? state.modifiers?.victoryCulture : state.modifiers?.victoryScience;
+    if (enabled === false) return { code: 'REQUIREMENT_NOT_MET', message: 'Этот путь к победе отключён' };
+    if (Object.values(state.cities).some(c => c.owner === seat.id &&
+      c.queue.some(q => q.kind === 'project' && q.refId === def.id))) {
+      return { code: 'ALREADY_BUILT', message: 'Проект уже в очереди' };
+    }
     for (const t of def.techs) {
       if (!seat.techs.includes(t)) return { code: 'REQUIREMENT_NOT_MET', message: 'Нужна технология' };
     }

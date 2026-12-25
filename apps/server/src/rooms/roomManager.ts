@@ -87,7 +87,7 @@ export class RoomManager {
   private restoreFromDb(): void {
     const saved = this.db.loadActiveRooms();
     for (const row of saved) {
-      if (row.rulesVersion !== RULES_VERSION) continue;
+      if (row.rulesVersion !== RULES_VERSION && row.rulesVersion !== 2) continue;
       try {
         const lobby = JSON.parse(row.lobbyJson) as RoomLobbyInfo;
         const state = row.stateJson ? (JSON.parse(row.stateJson) as MatchState) : null;
@@ -120,7 +120,7 @@ export class RoomManager {
           sockets: new Map(),
           disconnectTimers: new Map(),
           botPersonas: new Map(),
-          botCounter: 1,
+          botCounter: state ? Object.values(state.seats).reduce((n, s) => n + s.localSeq, 1) : 1,
           lastBotActAt: new Map(),
           commandRate: new Map(),
           queue: Promise.resolve(),
@@ -157,7 +157,7 @@ export class RoomManager {
       room.id,
       room.inviteCode,
       room.state ? room.state.phase : room.phase,
-      RULES_VERSION,
+      room.state?.rulesVersion ?? RULES_VERSION,
       this.toLobbyInfo(room),
       room.state,
     );

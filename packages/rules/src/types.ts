@@ -229,6 +229,8 @@ export interface MatchState {
   techsAtTurnStart: Record<string, TechId[]>;
   feed: FeedRecord[];
   chat: ChatMessageView[];
+  // Older entries remain immutable and searchable for reconnects and repeated ids.
+  earlierCommands?: MatchState['commandLog'][];
   commandLog: Record<string, { hash: string; receipt: Receipt }>; // key `${seatId}:${cmdId}`
   result?: {
     winners: string[];

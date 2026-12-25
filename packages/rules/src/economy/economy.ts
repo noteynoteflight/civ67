@@ -16,6 +16,9 @@ import {
   getBuildingStats,
   getBuyTileCost,
   getUnitDisplayName,
+  orderPrice,
+  pacedCost,
+  researchPrice,
   type BuildingId,
   type CityProfileId,
   type ResourceId,
@@ -28,11 +31,14 @@ import { hexDist, isCoastalCity, sortCoords, tileKey } from '../map/hex.js';
 import { floorCents } from '../rng.js';
 import type { CityState, MatchState, SeatState, TileState } from '../types.js';
 
-export function getNextPolicyCost(seat: SeatState): number {
-  if (seat.policiesBoughtCount < POLICY_COSTS.length) {
-    return POLICY_COSTS[seat.policiesBoughtCount]!;
-  }
-  return LATER_POLICY_COST;
+function cityCount(state: MatchState, seatId: string): number {
+  return Object.values(state.cities).filter(c => c.owner === seatId).length;
+}
+
+export function getNextPolicyCost(seat: SeatState, state?: MatchState): number {
+  const base = POLICY_COSTS[seat.policiesBoughtCount] ?? LATER_POLICY_COST;
+  if (!state || state.rulesVersion < 3) return base;
+  return pacedCost(state, base * (1 + 0.1 * Math.max(0, cityCount(state, seat.id) - 4)));
 }
 
 export function getOldestCityIds(state: MatchState, seatId: string, count = 4): Set<string> {
@@ -106,18 +112,20 @@ export function getSeatResources(state: MatchState, seatId: string): {
   const supplyTotals: Record<string, number> = { iron: 0, horses: 0, oil: 0 };
 
   if (seat) {
-    for (const tile of Object.values(state.tiles)) {
-      if (!tile.resource || !tile.ownerCity) continue;
-      const city = state.cities[tile.ownerCity];
-      if (!city || city.owner !== seatId) continue;
-      const resDef = RESOURCES[tile.resource];
-      if (resDef.revealedBy && !seat.techs.includes(resDef.revealedBy)) continue;
-      const isCenter = city.q === tile.q && city.r === tile.r;
-      if (!isCenter && !tile.improvement) continue;
-      if (resDef.kind === 'luxury') {
-        luxuries[tile.resource] = (luxuries[tile.resource] ?? 0) + resDef.supply;
-      } else {
-        supplyTotals[tile.resource] = (supplyTotals[tile.resource] ?? 0) + resDef.supply;
+    for (const city of Object.values(state.cities)) {
+      if (city.owner !== seatId) continue;
+      for (const [q, r] of city.ownedTiles) {
+        const tile = state.tiles[tileKey(q, r)];
+        if (!tile?.resource || tile.ownerCity !== city.id) continue;
+        const resDef = RESOURCES[tile.resource];
+        if (resDef.revealedBy && !seat.techs.includes(resDef.revealedBy)) continue;
+        const isCenter = city.q === tile.q && city.r === tile.r;
+        if (!isCenter && !tile.improvement) continue;
+        if (resDef.kind === 'luxury') {
+          luxuries[tile.resource] = (luxuries[tile.resource] ?? 0) + resDef.supply;
+        } else {
+          supplyTotals[tile.resource] = (supplyTotals[tile.resource] ?? 0) + resDef.supply;
+        }
       }
     }
   }
@@ -285,6 +293,31 @@ export function assignWorkersForCity(state: MatchState, city: CityState): void {
       return a.r - b.r;
     });
 
+    // Keep manual assignments. When the preferred tiles would starve a city,
+    // trade the least valuable workable field for food, only as much as needed.
+    if (state.rulesVersion >= 3 && available.length > remaining) {
+      const food = (t: TileState) => getTileYield(state, t, seat).food;
+      const fixed = chosen.reduce((sum, xy) => sum + food(state.tiles[tileKey(...xy)]!), 3)
+        + city.buildings.reduce((sum, id) => sum + (getBuildingStats(id, seat.nation).food ?? 0), 0)
+        + (seat.wondersBuilt.includes('gardens') && getOldestCityIds(state, seat.id).has(city.id) ? 2 : 0);
+      let missing = city.population * 2 - fixed - available.slice(0, remaining).reduce((sum, t) => sum + food(t), 0);
+      while (missing > 0) {
+        let best: { i: number; j: number; gain: number; cost: number } | null = null;
+        for (let i = remaining - 1; i >= 0; i--) {
+          for (let j = remaining; j < available.length; j++) {
+            const gain = food(available[j]!) - food(available[i]!);
+            if (gain <= 0) continue;
+            const cost = (scoreTile(available[i]!) - scoreTile(available[j]!)) / Math.min(missing, gain);
+            if (!best || cost < best.cost) best = { i, j, gain, cost };
+          }
+        }
+        if (!best) break;
+        const {i, j, gain} = best;
+        [available[i], available[j]] = [available[j]!, available[i]!];
+        missing -= gain;
+      }
+    }
+
     for (let i = 0; i < remaining && i < available.length; i++) {
       const t = available[i]!;
       t.workedByCity = city.id;
@@ -295,8 +328,9 @@ export function assignWorkersForCity(state: MatchState, city: CityState): void {
   city.workedTiles = chosen;
 }
 
-export function getFoodNeededForGrowth(population: number): number {
-  return 15 + 4 * population;
+export function getFoodNeededForGrowth(population: number, state?: MatchState): number {
+  const base = 15 + 4 * population;
+  return state ? pacedCost(state, base) : base;
 }
 
 export function computeCityYields(state: MatchState, city: CityState): {
@@ -471,7 +505,8 @@ export function computeSeatTotals(state: MatchState, seatId: string): {
 }
 
 export function getTechEffectiveCost(state: MatchState, seatId: string, techId: TechId): number {
-  const base = TECH_BY_ID[techId].cost;
+  const tech = TECH_BY_ID[techId];
+  const base = researchPrice(state, tech.era, tech.cost, cityCount(state, seatId));
   const others = state.seatOrder.filter((id) => id !== seatId && state.seats[id]?.alive);
   if (others.length === 0) return base;
   const needed = Math.ceil(others.length / 2);
@@ -480,26 +515,26 @@ export function getTechEffectiveCost(state: MatchState, seatId: string, techId: 
   return base;
 }
 
-export function getOrderCostAndName(seat: SeatState, kind: OrderKind, refId: string): { cost: number; name: string } | null {
+export function getOrderCostAndName(seat: SeatState, kind: OrderKind, refId: string, state?: MatchState): { cost: number; name: string } | null {
   if (kind === 'building') {
     const def = BUILDING_BY_ID[refId as BuildingId];
     if (!def) return null;
-    return { cost: def.cost, name: getBuildingDisplayName(def.id, seat.nation) };
+    return { cost: state ? orderPrice(state, kind, def.cost) : def.cost, name: getBuildingDisplayName(def.id, seat.nation) };
   }
   if (kind === 'unit') {
     const def = UNIT_TYPES[refId as UnitTypeId];
     if (!def) return null;
-    return { cost: def.cost, name: getUnitDisplayName(def.id, seat.nation) };
+    return { cost: state ? orderPrice(state, kind, def.cost) : def.cost, name: getUnitDisplayName(def.id, seat.nation) };
   }
   if (kind === 'wonder') {
     const def = WONDER_BY_ID[refId as WonderId];
     if (!def) return null;
-    return { cost: def.cost, name: def.name };
+    return { cost: state ? orderPrice(state, kind, def.cost) : def.cost, name: def.name };
   }
   if (kind === 'project') {
     const def = PROJECT_BY_ID[refId as keyof typeof PROJECT_BY_ID];
     if (!def) return null;
-    return { cost: def.cost, name: def.name };
+    return { cost: state ? orderPrice(state, kind, def.cost) : def.cost, name: def.name };
   }
   return null;
 }

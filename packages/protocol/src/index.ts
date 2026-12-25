@@ -121,6 +121,7 @@ export const CommandSchema = z.discriminatedUnion('type', [
     type: z.literal('BUY_ORDER'),
     city: z.string().min(1).max(40),
     order: QueueOrderSchema,
+    queueIndex: z.number().int().min(0).max(4).optional(),
   }),
   z.object({
     ...BaseCommandFields,
@@ -388,6 +389,8 @@ export interface CityDetailView {
     invested: number;
     turnsLeft: number;
   }[];
+  productionByOrder: Record<string, number>;
+  productionRates: Record<OrderKind | 'settler', number>;
   autoBuilding: { kind: OrderKind; refId: string; name: string; cost: number; turnsLeft: number } | null;
   workedTiles: Coord[];
   lockedTiles: Coord[];
@@ -500,6 +503,7 @@ export interface PlayerView {
   secondHalfSec: number;
   hostSeatId: string;
   mySeatId: string;
+  victoryOptions: { science: boolean; culture: boolean; conquest: boolean };
   observing: boolean;
   canTakeBot: boolean;
   mapWidth: number;
@@ -524,6 +528,7 @@ export interface PlayerView {
     };
     currentTech: string | null;
     techProgress: Record<string, number>;
+    techCosts: Record<string, number>;
     techs: string[];
     era: number;
     course: 'tradition' | 'expansion' | null;

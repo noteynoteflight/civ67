@@ -76,6 +76,7 @@ export class VekaDatabase {
         VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(room_id) DO UPDATE SET
           phase = excluded.phase,
+          rules_version = excluded.rules_version,
           state_json = excluded.state_json,
           lobby_json = excluded.lobby_json,
           updated_at = excluded.updated_at
