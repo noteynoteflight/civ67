@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Application, Container, Graphics, Text, TextStyle } from 'pixi.js';
 import {
+  ATTACK_COOLDOWN_MS,
   NATION_BY_ID,
   NATURAL_WONDER_BY_ID,
   RESOURCES,
@@ -18,6 +19,7 @@ import {
   axialToPixel,
   computeReachableTiles,
   getCityEnemiesInRange,
+  getUnitAttackTargets,
   hexCorners,
   hexDist,
   hexToNumber,
@@ -86,27 +88,53 @@ interface UnitTween {
   duration: number;
 }
 
+interface UnitLunge {
+  dx: number;
+  dy: number;
+  startTime: number;
+  duration: number;
+}
+
+interface DeadUnitGhost {
+  x: number;
+  y: number;
+  type: string;
+  col: string;
+  sec: string;
+  startTime: number;
+  duration: number;
+}
+
+interface HpTrail {
+  fromPct: number;
+  startTime: number;
+  duration: number;
+}
+
 interface Props {
   view: PlayerView;
+  viewReceivedAt?: number;
   selectedTile: Coord | null;
   selectedUnitId: string | null;
   selectedCityId: string | null;
   hoveredTile: Coord | null;
   cityShotMode?: boolean;
+  attackMode?: boolean;
   focusPulse?: MapPulse | null;
   layers: MapLayers;
   camera: CameraState;
   rendererMode?: 'canvas2d' | 'pixi';
   onCameraChange: (cam: CameraState) => void;
+  onManualCameraInput?: (() => void) | undefined;
   onViewportSize: (w: number, h: number) => void;
   onTileClick: (coord: Coord) => void;
   onTileRightClick: (coord: Coord) => void;
   onTileHover: (coord: Coord | null) => void;
 }
 
-const FOG_HIDDEN_HEX = '#0f1619';
-const FOG_HIDDEN_INT = 0x0f1619;
-const FOG_EXPLORED_ALPHA = 0.48;
+const FOG_HIDDEN_HEX = '#0b1115';
+const FOG_HIDDEN_INT = 0x0b1115;
+const FOG_EXPLORED_ALPHA = 0.52;
 const MAP_FONT = '"IBM Plex Sans", system-ui, sans-serif';
 
 // Pointy-top hex corners start at -30° (right-top), going clockwise:
@@ -818,21 +846,21 @@ function drawTerrainBiomeDetail(
     ctx.quadraticCurveTo(x - 6, y - 10 + dy, x + 8, y - 1 + dy);
     ctx.quadraticCurveTo(x - 2, y + 1 + dy, x - 18, y - 1 + dy);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 244, 210, 0.55)';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(225, 210, 168, 0.28)';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(x - 17, y - 2 + dy);
     ctx.quadraticCurveTo(x - 6, y - 10 + dy, x + 6, y - 2 + dy);
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(164, 120, 62, 0.28)';
+    ctx.fillStyle = 'rgba(130, 96, 52, 0.28)';
     ctx.beginPath();
     ctx.moveTo(x - 8, y + 9 - dy * 0.5);
     ctx.quadraticCurveTo(x + 5, y + 1 - dy * 0.5, x + 17, y + 9 - dy * 0.5);
     ctx.quadraticCurveTo(x + 6, y + 11 - dy * 0.5, x - 8, y + 9 - dy * 0.5);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 244, 210, 0.45)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(225, 210, 168, 0.24)';
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.moveTo(x - 7, y + 8 - dy * 0.5);
     ctx.quadraticCurveTo(x + 5, y + 1 - dy * 0.5, x + 15, y + 8 - dy * 0.5);
@@ -844,14 +872,14 @@ function drawTerrainBiomeDetail(
     ctx.ellipse(x + 1, y + 12, 20, 5, 0, 0, Math.PI * 2);
     ctx.fill();
     // Side shoulder peak (right)
-    ctx.fillStyle = '#40474d';
+    ctx.fillStyle = '#363d42';
     ctx.beginPath();
     ctx.moveTo(x + 8, y - 8);
     ctx.lineTo(x + 20, y + 11);
     ctx.lineTo(x + 5, y + 11);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#6f7880';
+    ctx.fillStyle = '#5c656c';
     ctx.beginPath();
     ctx.moveTo(x - 1, y + 11);
     ctx.lineTo(x + 8, y - 8);
@@ -859,22 +887,22 @@ function drawTerrainBiomeDetail(
     ctx.closePath();
     ctx.fill();
     // Main dramatic peak
-    ctx.fillStyle = '#383f45';
+    ctx.fillStyle = '#2f363c';
     ctx.beginPath();
     ctx.moveTo(x - 3, y - 18);
     ctx.lineTo(x + 13, y + 12);
     ctx.lineTo(x - 1, y + 12);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#7e8891';
+    ctx.fillStyle = '#68727a';
     ctx.beginPath();
     ctx.moveTo(x - 20, y + 12);
     ctx.lineTo(x - 3, y - 18);
     ctx.lineTo(x - 1, y + 12);
     ctx.closePath();
     ctx.fill();
-    // Snow caps
-    ctx.fillStyle = '#f2ede1';
+    // Soft muted snow caps
+    ctx.fillStyle = '#c8c5bc';
     ctx.beginPath();
     ctx.moveTo(x - 9.2, y - 6.5);
     ctx.lineTo(x - 3, y - 18);
@@ -883,7 +911,7 @@ function drawTerrainBiomeDetail(
     ctx.lineTo(x - 4.2, y - 5.2);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#d9dfe2';
+    ctx.fillStyle = '#b4bcc2';
     ctx.beginPath();
     ctx.moveTo(x + 4.4, y - 1);
     ctx.lineTo(x + 8, y - 8);
@@ -942,16 +970,19 @@ function drawTerrainBiomeDetail(
 
 export function HexMapCanvas({
   view,
+  viewReceivedAt = Date.now(),
   selectedTile,
   selectedUnitId,
   selectedCityId,
   hoveredTile,
   cityShotMode = false,
+  attackMode = false,
   focusPulse = null,
   layers,
   camera,
   rendererMode = 'canvas2d',
   onCameraChange,
+  onManualCameraInput,
   onViewportSize,
   onTileClick,
   onTileRightClick,
@@ -967,15 +998,18 @@ export function HexMapCanvas({
     return (
       <Canvas2DHexMap
         view={view}
+        viewReceivedAt={viewReceivedAt}
         selectedTile={selectedTile}
         selectedUnitId={selectedUnitId}
         selectedCityId={selectedCityId}
         hoveredTile={hoveredTile}
         cityShotMode={cityShotMode}
+        attackMode={attackMode}
         focusPulse={focusPulse}
         layers={layers}
         camera={camera}
         onCameraChange={onCameraChange}
+        onManualCameraInput={onManualCameraInput}
         onViewportSize={onViewportSize}
         onTileClick={onTileClick}
         onTileRightClick={onTileRightClick}
@@ -987,6 +1021,7 @@ export function HexMapCanvas({
   return (
     <PixiHexMap
       view={view}
+      viewReceivedAt={viewReceivedAt}
       selectedTile={selectedTile}
       selectedUnitId={selectedUnitId}
       selectedCityId={selectedCityId}
@@ -994,6 +1029,7 @@ export function HexMapCanvas({
       layers={layers}
       camera={camera}
       onCameraChange={onCameraChange}
+      onManualCameraInput={onManualCameraInput}
       onViewportSize={onViewportSize}
       onTileClick={onTileClick}
       onTileRightClick={onTileRightClick}
@@ -1008,15 +1044,18 @@ export function HexMapCanvas({
  * ========================================================================== */
 function Canvas2DHexMap({
   view,
+  viewReceivedAt = Date.now(),
   selectedTile,
   selectedUnitId,
   selectedCityId,
   hoveredTile,
   cityShotMode = false,
+  attackMode = false,
   focusPulse = null,
   layers,
   camera,
   onCameraChange,
+  onManualCameraInput,
   onViewportSize,
   onTileClick,
   onTileRightClick,
@@ -1037,37 +1076,46 @@ function Canvas2DHexMap({
   const prevViewRef = useRef<PlayerView | null>(null);
   const seenFeedIdsRef = useRef<Set<string>>(new Set());
   const tweensRef = useRef<Map<string, UnitTween>>(new Map());
+  const lungesRef = useRef<Map<string, UnitLunge>>(new Map());
+  const deadGhostsRef = useRef<DeadUnitGhost[]>([]);
+  const hpTrailsRef = useRef<Map<string, HpTrail>>(new Map());
+  const cityHpTrailsRef = useRef<Map<string, HpTrail>>(new Map());
   const popupsRef = useRef<FloatingPopup[]>([]);
   const projectilesRef = useRef<ProjectileFx[]>([]);
   const flashesRef = useRef<HitFlashFx[]>([]);
   const pulseRef = useRef<{ x: number; y: number; color: string; startTime: number } | null>(null);
-  const shakeRef = useRef<{ startTime: number; amp: number } | null>(null);
   const rafRef = useRef<number | null>(null);
 
   const propsRef = useRef({
     view,
+    viewReceivedAt,
     selectedTile,
     selectedUnitId,
     selectedCityId,
     hoveredTile,
     cityShotMode,
+    attackMode,
     layers,
     camera,
     onCameraChange,
+    onManualCameraInput,
     onTileClick,
     onTileRightClick,
     onTileHover,
   });
   propsRef.current = {
     view,
+    viewReceivedAt,
     selectedTile,
     selectedUnitId,
     selectedCityId,
     hoveredTile,
     cityShotMode,
+    attackMode,
     layers,
     camera,
     onCameraChange,
+    onManualCameraInput,
     onTileClick,
     onTileRightClick,
     onTileHover,
@@ -1080,13 +1128,17 @@ function Canvas2DHexMap({
     pulseRef.current = { x: p.x, y: p.y, color: focusPulse.color, startTime: performance.now() };
   }, [focusPulse]);
 
-  // Diff incoming PlayerView snapshots to spawn tweens, floating popups, hit flashes & projectile tracers
+  // Diff incoming PlayerView snapshots to spawn smooth local combat FX (never shaking camera)
   useEffect(() => {
     const prev = prevViewRef.current;
     const now = performance.now();
 
     if (!prev || prev.matchId !== view.matchId) {
       tweensRef.current.clear();
+      lungesRef.current.clear();
+      deadGhostsRef.current = [];
+      hpTrailsRef.current.clear();
+      cityHpTrailsRef.current.clear();
       popupsRef.current = [];
       projectilesRef.current = [];
       flashesRef.current = [];
@@ -1095,9 +1147,20 @@ function Canvas2DHexMap({
       return;
     }
 
+    const pushPopup = (x: number, y: number, text: string, color: string, duration = 1450) => {
+      let adjY = y;
+      for (const existing of popupsRef.current) {
+        if (now - existing.startTime < 420 && Math.hypot(existing.x - x, existing.y - adjY) < 22) {
+          adjY -= 16;
+        }
+      }
+      popupsRef.current.push({ x, y: adjY, text, color, startTime: now, duration });
+    };
+
     const prevUnits = new Map(prev.units.map((u) => [u.id, u]));
     const prevCities = new Map(prev.tiles.filter((t) => t.city).map((t) => [t.city!.id, t]));
     const curUnitsById = new Map(view.units.map((u) => [u.id, u]));
+    const seatMap = new Map(view.seats.map((s) => [s.id, s]));
 
     const damagedCoords: { id: string; x: number; y: number }[] = [];
 
@@ -1105,7 +1168,7 @@ function Canvas2DHexMap({
       const pu = prevUnits.get(u.id);
       const curPos = axialToPixel(u.q, u.r);
       if (!pu) {
-        flashesRef.current.push({ x: curPos.x, y: curPos.y, color: '#f5d47a', startTime: now, duration: 550 });
+        flashesRef.current.push({ x: curPos.x, y: curPos.y, color: '#d4ba7c', startTime: now, duration: 520 });
         continue;
       }
       if (pu.q !== u.q || pu.r !== u.r) {
@@ -1125,25 +1188,39 @@ function Canvas2DHexMap({
       }
       if (u.hp < pu.hp) {
         const delta = u.hp - pu.hp;
-        popupsRef.current.push({ x: curPos.x, y: curPos.y - 18, text: `${delta}`, color: '#ff6b63', startTime: now, duration: 1400 });
-        flashesRef.current.push({ x: curPos.x, y: curPos.y, color: '#ff6b63', startTime: now, duration: 420 });
+        hpTrailsRef.current.set(u.id, { fromPct: Math.max(0, pu.hp / 100), startTime: now, duration: 680 });
+        pushPopup(curPos.x, curPos.y - 20, `${delta}`, '#f0746c', 1450);
+        flashesRef.current.push({ x: curPos.x, y: curPos.y, color: '#e6675e', startTime: now, duration: 420 });
         damagedCoords.push({ id: u.id, x: curPos.x, y: curPos.y });
-        shakeRef.current = { startTime: now, amp: 3.2 };
       } else if (u.hp > pu.hp) {
-        popupsRef.current.push({ x: curPos.x, y: curPos.y - 18, text: `+${u.hp - pu.hp} HP`, color: '#70e088', startTime: now, duration: 1300 });
+        pushPopup(curPos.x, curPos.y - 20, `+${u.hp - pu.hp} HP`, '#78d48b', 1300);
       }
       if (u.owner === view.mySeatId && u.promotionsReady > pu.promotionsReady) {
-        popupsRef.current.push({ x: curPos.x, y: curPos.y - 28, text: 'Повышение', color: '#dfc282', startTime: now, duration: 1700 });
+        pushPopup(curPos.x, curPos.y - 30, 'Повышение', '#e0c67e', 1700);
       }
     }
 
-    // Detect vanished units that were alive last tick (killed!)
+    // Detect vanished units that were alive last tick (killed or moved out of vision)
     for (const pu of prev.units) {
       if (!curUnitsById.has(pu.id)) {
         const pos = axialToPixel(pu.q, pu.r);
-        flashesRef.current.push({ x: pos.x, y: pos.y, color: '#c85a53', startTime: now, duration: 500 });
-        popupsRef.current.push({ x: pos.x, y: pos.y - 16, text: 'Уничтожен', color: '#eb8a83', startTime: now, duration: 1400 });
-        shakeRef.current = { startTime: now, amp: 3.8 };
+        const stillVisible = view.tiles.some((t) => t.q === pu.q && t.r === pu.r && t.state === 'visible');
+        if (stillVisible) {
+          const seat = seatMap.get(pu.owner);
+          const nat = seat ? NATION_BY_ID[seat.nation as NationId] : undefined;
+          deadGhostsRef.current.push({
+            x: pos.x,
+            y: pos.y - 3,
+            type: pu.type,
+            col: nat?.color ?? '#888888',
+            sec: nat?.secondaryColor ?? '#e4dcc8',
+            startTime: now,
+            duration: 420,
+          });
+          flashesRef.current.push({ x: pos.x, y: pos.y, color: '#d45c53', startTime: now, duration: 520 });
+          pushPopup(pos.x, pos.y - 18, 'Уничтожен', '#f08d86', 1500);
+          damagedCoords.push({ id: pu.id, x: pos.x, y: pos.y });
+        }
       }
     }
 
@@ -1154,28 +1231,33 @@ function Canvas2DHexMap({
       const prevTile = prevCities.get(c.id);
       const pos = axialToPixel(tile.q, tile.r);
       if (!prevTile?.city) {
-        flashesRef.current.push({ x: pos.x, y: pos.y, color: '#dfc282', startTime: now, duration: 650 });
+        flashesRef.current.push({ x: pos.x, y: pos.y, color: '#d4ba7c', startTime: now, duration: 650 });
         if (c.owner === view.mySeatId) {
-          popupsRef.current.push({ x: pos.x, y: pos.y - 24, text: c.name, color: '#dfc282', startTime: now, duration: 1800 });
+          pushPopup(pos.x, pos.y - 24, c.name, '#e0c67e', 1800);
         }
         continue;
       }
       const pc = prevTile.city;
       if (c.hp < pc.hp) {
-        popupsRef.current.push({ x: pos.x, y: pos.y - 26, text: `${c.hp - pc.hp}`, color: '#eb8a83', startTime: now, duration: 1400 });
-        flashesRef.current.push({ x: pos.x, y: pos.y, color: '#c85a53', startTime: now, duration: 420 });
-        shakeRef.current = { startTime: now, amp: 3.5 };
+        cityHpTrailsRef.current.set(c.id, {
+          fromPct: Math.max(0, pc.hp / Math.max(1, pc.maxHp)),
+          startTime: now,
+          duration: 700,
+        });
+        pushPopup(pos.x, pos.y - 28, `${c.hp - pc.hp}`, '#f0847c', 1450);
+        flashesRef.current.push({ x: pos.x, y: pos.y, color: '#d45c53', startTime: now, duration: 460 });
+        damagedCoords.push({ id: c.id, x: pos.x, y: pos.y });
       }
       if (c.population > pc.population && c.owner === view.mySeatId) {
-        popupsRef.current.push({ x: pos.x, y: pos.y - 28, text: `+1 житель (${c.population})`, color: '#8ad194', startTime: now, duration: 1600 });
+        pushPopup(pos.x, pos.y - 30, `+1 житель (${c.population})`, '#82cf90', 1600);
       }
     }
 
-    // Spawn projectile tracer for any attacker that fired this tick
+    // Spawn directional melee lunge or ranged projectile tracer for any attacker that struck this tick
     for (const u of view.units) {
       const pu = prevUnits.get(u.id);
-      if (pu && (u.lastAttackAt > pu.lastAttackAt)) {
-        const from = axialToPixel(u.q, u.r);
+      if (pu && u.lastAttackAt > pu.lastAttackAt) {
+        const from = axialToPixel(pu.q, pu.r);
         let best: { x: number; y: number; dist: number } | null = null;
         for (const d of damagedCoords) {
           if (d.id === u.id) continue;
@@ -1183,15 +1265,36 @@ function Canvas2DHexMap({
           if (dd <= HEX_SIZE * 4.5 && (!best || dd < best.dist)) best = { x: d.x, y: d.y, dist: dd };
         }
         if (best) {
-          projectilesRef.current.push({
-            fromX: from.x,
-            fromY: from.y - 4,
-            toX: best.x,
-            toY: best.y - 4,
-            color: u.ranged > 0 ? '#dfc282' : '#d8885a',
-            startTime: now,
-            duration: 280,
-          });
+          if (u.ranged > 0) {
+            projectilesRef.current.push({
+              fromX: from.x,
+              fromY: from.y - 5,
+              toX: best.x,
+              toY: best.y - 4,
+              color: '#e6c878',
+              startTime: now,
+              duration: 300,
+            });
+          } else {
+            // Smooth local melee lunge toward the struck target (if attacker didn't already advance into its tile)
+            if (pu.q === u.q && pu.r === u.r) {
+              lungesRef.current.set(u.id, {
+                dx: (best.x - from.x) * 0.42,
+                dy: (best.y - from.y) * 0.42,
+                startTime: now,
+                duration: 260,
+              });
+            }
+            projectilesRef.current.push({
+              fromX: from.x,
+              fromY: from.y - 4,
+              toX: best.x,
+              toY: best.y - 4,
+              color: '#e08962',
+              startTime: now,
+              duration: 220,
+            });
+          }
         }
       }
     }
@@ -1217,10 +1320,10 @@ function Canvas2DHexMap({
           });
         }
       } else if (ev.text.includes('руин')) {
-        popupsRef.current.push({ x: p.x, y: p.y - 26, text: 'Находка!', color: '#f2dba0', startTime: now, duration: 1900 });
-        flashesRef.current.push({ x: p.x, y: p.y, color: '#dfc282', startTime: now, duration: 600 });
+        pushPopup(p.x, p.y - 26, 'Находка!', '#e8d08e', 1900);
+        flashesRef.current.push({ x: p.x, y: p.y, color: '#d4ba7c', startTime: now, duration: 600 });
       } else if (ev.text.includes('куплено') || ev.text.includes('нанят')) {
-        popupsRef.current.push({ x: p.x, y: p.y - 30, text: 'Готово', color: '#dfc282', startTime: now, duration: 1500 });
+        pushPopup(p.x, p.y - 30, 'Готово', '#d4ba7c', 1500);
       }
     }
 
@@ -1273,8 +1376,11 @@ function Canvas2DHexMap({
       if (dragRef.current.active) {
         const dx = e.clientX - dragRef.current.startX;
         const dy = e.clientY - dragRef.current.startY;
-        if (Math.hypot(dx, dy) > 5) {
-          dragRef.current.moved = true;
+        if (Math.hypot(dx, dy) > 7) {
+          if (!dragRef.current.moved) {
+            dragRef.current.moved = true;
+            propsRef.current.onManualCameraInput?.();
+          }
           const cam = propsRef.current.camera;
           propsRef.current.onCameraChange({
             x: dragRef.current.camX - dx / cam.zoom,
@@ -1314,8 +1420,9 @@ function Canvas2DHexMap({
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      propsRef.current.onManualCameraInput?.();
       const cam = propsRef.current.camera;
-      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
       const nextZoom = Math.max(0.45, Math.min(2.1, cam.zoom * factor));
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left - rect.width / 2;
@@ -1340,15 +1447,18 @@ function Canvas2DHexMap({
       if (ctx) {
         const {
           view: v,
+          viewReceivedAt: vRecvAt,
           selectedTile: sTile,
           selectedUnitId: sUnitId,
           selectedCityId: sCityId,
           hoveredTile: hTile,
           cityShotMode: shotMode,
+          attackMode: atkMode,
           layers: ly,
           camera: cam,
         } = propsRef.current;
 
+        const elapsedSinceViewMs = Math.max(0, Date.now() - vRecvAt);
         const { w, h } = sizeRef.current;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
@@ -1358,26 +1468,15 @@ function Canvas2DHexMap({
           canvas.style.height = `${h}px`;
         }
 
-        const pulse = 0.5 + 0.5 * Math.sin(now * 0.006);
-        let shakeX = 0;
-        let shakeY = 0;
-        if (shakeRef.current) {
-          const dt = now - shakeRef.current.startTime;
-          if (dt < 140) {
-            const k = 1 - dt / 140;
-            shakeX = Math.sin(dt * 0.14) * shakeRef.current.amp * k;
-            shakeY = Math.cos(dt * 0.19) * shakeRef.current.amp * k;
-          } else {
-            shakeRef.current = null;
-          }
-        }
+        const pulse = 0.5 + 0.5 * Math.sin(now * 0.0045);
 
         ctx.save();
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.fillStyle = FOG_HIDDEN_HEX;
         ctx.fillRect(0, 0, w, h);
 
-        ctx.translate(w / 2 - cam.x * cam.zoom + shakeX, h / 2 - cam.y * cam.zoom + shakeY);
+        // Rock-steady camera transform (never shakes during combat)
+        ctx.translate(w / 2 - cam.x * cam.zoom, h / 2 - cam.y * cam.zoom);
         ctx.scale(cam.zoom, cam.zoom);
 
         const tileMap = new Map<string, TileView>();
@@ -1452,17 +1551,17 @@ function Canvas2DHexMap({
           }
           ctx.fill();
 
-          // Subtle cartographic top-left sunlit bevel & bottom-right edge shade
+          // Subtle cartographic top-left bevel & bottom-right edge shade
           if (!lowDetail) {
             ctx.save();
-            ctx.strokeStyle = 'rgba(248, 240, 214, 0.22)';
-            ctx.lineWidth = 1.4;
+            ctx.strokeStyle = 'rgba(228, 220, 198, 0.09)';
+            ctx.lineWidth = 1.2;
             ctx.beginPath();
             ctx.moveTo(pts[3]!.x, pts[3]!.y);
             ctx.lineTo(pts[4]!.x, pts[4]!.y);
             ctx.lineTo(pts[5]!.x, pts[5]!.y);
             ctx.stroke();
-            ctx.strokeStyle = 'rgba(14, 22, 20, 0.24)';
+            ctx.strokeStyle = 'rgba(10, 16, 18, 0.28)';
             ctx.lineWidth = 1.1;
             ctx.beginPath();
             ctx.moveTo(pts[0]!.x, pts[0]!.y);
@@ -1839,34 +1938,149 @@ function Canvas2DHexMap({
           }
         }
 
-        // 2. Reachable tiles, attack targets, city-shot radius, settler preview
-        if (reachableSet && selUnit) {
+        // 2. Tactical unit ground highlights (YELLOW under units that can move/act, crimson rim under war enemies)
+        const actionableTileKeys = new Set<string>();
+        const hostileTileKeys = new Set<string>();
+        for (const u of v.units) {
+          const k = tileKey(u.q, u.r);
+          if (u.owner === v.mySeatId) {
+            if (u.moves > 0 && !u.skipped && !u.fortified && !u.autoExplore) {
+              actionableTileKeys.add(k);
+            }
+          } else if (seatMap.get(u.owner)?.relation === 'war') {
+            hostileTileKeys.add(k);
+          }
+        }
+
+        for (const k of hostileTileKeys) {
+          if (actionableTileKeys.has(k)) continue;
+          const nt = tileMap.get(k);
+          if (!nt) continue;
+          const np = axialToPixel(nt.q, nt.r);
+          if (np.x < minWX || np.x > maxWX || np.y < minWY || np.y > maxWY) continue;
+          const hexPts = hexCorners(np.x, np.y, HEX_SIZE - 2.2);
+          drawHexPath(hexPts);
+          ctx.fillStyle = 'rgba(216, 66, 58, 0.14)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(232, 88, 78, 0.62)';
+          ctx.lineWidth = 1.9;
+          ctx.stroke();
+        }
+
+        for (const k of actionableTileKeys) {
+          const nt = tileMap.get(k);
+          if (!nt) continue;
+          const np = axialToPixel(nt.q, nt.r);
+          if (np.x < minWX || np.x > maxWX || np.y < minWY || np.y > maxWY) continue;
+          const isSelTile = Boolean(selUnit && tileKey(selUnit.q, selUnit.r) === k);
+          const hexPts = hexCorners(np.x, np.y, HEX_SIZE - 2);
+          ctx.save();
+          drawHexPath(hexPts);
+          ctx.fillStyle = isSelTile
+            ? `rgba(245, 206, 64, ${0.3 + 0.08 * pulse})`
+            : `rgba(240, 198, 56, ${0.21 + 0.07 * pulse})`;
+          ctx.fill();
+          // Crisp dark contrast outline + glowing warm yellow inner rim
+          ctx.strokeStyle = 'rgba(10, 15, 19, 0.58)';
+          ctx.lineWidth = isSelTile ? 4.2 : 3.4;
+          ctx.stroke();
+          ctx.strokeStyle = isSelTile
+            ? `rgba(255, 224, 96, ${0.9 + 0.1 * pulse})`
+            : `rgba(245, 206, 72, ${0.72 + 0.22 * pulse})`;
+          ctx.lineWidth = isSelTile ? 2.6 : 2;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Reachable movement tiles for selected friendly unit
+        if (reachableSet && selUnit && !atkMode) {
           for (const key of reachableSet) {
             const nt = tileMap.get(key);
             if (!nt) continue;
             const np = axialToPixel(nt.q, nt.r);
             drawHexPath(hexCorners(np.x, np.y, HEX_SIZE - 2.2));
-            ctx.fillStyle = 'rgba(92, 198, 232, 0.16)';
+            ctx.fillStyle = 'rgba(84, 178, 212, 0.15)';
             ctx.fill();
-            ctx.strokeStyle = 'rgba(130, 222, 250, 0.68)';
-            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = 'rgba(120, 208, 238, 0.62)';
+            ctx.lineWidth = 1.5;
             ctx.stroke();
           }
         }
 
-        if (selUnit && selUnit.owner === v.mySeatId && selUnit.moves > 0 && !selUnit.civilian && selUnit.lastAttackTurn !== v.turn && selUnit.cooldownLeftMs <= 0) {
+        // Ranged firing radius + valid attack targets (both enemy units AND enemy cities)
+        const unitAttackTargets = selUnit ? getUnitAttackTargets(v, selUnit, elapsedSinceViewMs) : [];
+        if (selUnit && selUnit.owner === v.mySeatId && !selUnit.civilian && selUnit.moves >= 0.5 && selUnit.lastAttackTurn !== v.turn) {
           const maxRange = Math.max(1, selUnit.range);
-          for (const eu of v.units) {
-            if (eu.owner === v.mySeatId) continue;
-            if (seatMap.get(eu.owner)?.relation !== 'war') continue;
-            if (hexDist([selUnit.q, selUnit.r], [eu.q, eu.r]) <= maxRange) {
-              const ep = axialToPixel(eu.q, eu.r);
-              drawHexPath(hexCorners(ep.x, ep.y, HEX_SIZE - 2));
-              ctx.fillStyle = `rgba(224, 82, 70, ${0.14 + 0.12 * pulse})`;
-              ctx.fill();
-              ctx.strokeStyle = `rgba(255, 102, 92, ${0.75 + 0.25 * pulse})`;
-              ctx.lineWidth = 2.8;
-              ctx.stroke();
+          const liveCd = Math.max(0, selUnit.cooldownLeftMs - elapsedSinceViewMs);
+          if (maxRange >= 2 && liveCd <= 0) {
+            ctx.save();
+            ctx.setLineDash([5, 4]);
+            for (const tile of v.tiles) {
+              if (tile.state === 'hidden') continue;
+              const d = hexDist([selUnit.q, selUnit.r], [tile.q, tile.r]);
+              if (d < 1 || d > maxRange) continue;
+              const tp = axialToPixel(tile.q, tile.r);
+              if (tp.x < minWX || tp.x > maxWX || tp.y < minWY || tp.y > maxWY) continue;
+              const tPts = hexCorners(tp.x, tp.y, HEX_SIZE - 1.5);
+              if (atkMode) {
+                drawHexPath(tPts);
+                ctx.fillStyle = 'rgba(214, 74, 66, 0.08)';
+                ctx.fill();
+              }
+              // Draw only outer perimeter edges of ranged zone so map stays clean
+              for (let dir = 0; dir < 6; dir++) {
+                const [dq, dr] = HEX_DIRS[dir]!;
+                if (hexDist([selUnit.q, selUnit.r], [tile.q + dq, tile.r + dr]) > maxRange) {
+                  const edgeIdx = axialDirToEdge(dir);
+                  const p1 = tPts[edgeIdx % 6]!;
+                  const p2 = tPts[(edgeIdx + 1) % 6]!;
+                  ctx.strokeStyle = atkMode ? 'rgba(242, 106, 98, 0.8)' : 'rgba(228, 96, 88, 0.45)';
+                  ctx.lineWidth = atkMode ? 2.2 : 1.5;
+                  ctx.beginPath();
+                  ctx.moveTo(p1.x, p1.y);
+                  ctx.lineTo(p2.x, p2.y);
+                  ctx.stroke();
+                }
+              }
+            }
+            ctx.setLineDash([]);
+            ctx.restore();
+          }
+
+          for (const tgt of unitAttackTargets) {
+            const ep = axialToPixel(tgt.q, tgt.r);
+            drawHexPath(hexCorners(ep.x, ep.y, HEX_SIZE - 2));
+            ctx.fillStyle = `rgba(224, 74, 64, ${atkMode ? 0.24 + 0.12 * pulse : 0.15 + 0.09 * pulse})`;
+            ctx.fill();
+            ctx.strokeStyle = `rgba(248, 102, 92, ${0.78 + 0.22 * pulse})`;
+            ctx.lineWidth = atkMode ? 3.1 : 2.6;
+            ctx.stroke();
+
+            if (atkMode) {
+              const fc = previewCombatForecast(v, tileMap, selUnit, tgt.kind, tgt.id, elapsedSinceViewMs);
+              if (fc && fc.canAttack) {
+                const lethal = fc.defenderHpAfter <= 0;
+                const tag = lethal
+                  ? `Убьёт −${fc.attackerDamage}`
+                  : fc.ranged
+                    ? `−${fc.attackerDamage}`
+                    : `−${fc.attackerDamage} / −${fc.defenderDamage}`;
+                ctx.save();
+                ctx.font = `700 9.5px ${MAP_FONT}`;
+                const tw = Math.max(42, ctx.measureText(tag).width + 12);
+                ctx.fillStyle = lethal ? 'rgba(26, 62, 36, 0.94)' : 'rgba(98, 22, 18, 0.94)';
+                ctx.strokeStyle = lethal ? '#82d692' : '#f0948c';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.roundRect(ep.x - tw / 2, ep.y - 34, tw, 15, 3);
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = lethal ? '#d8f7dd' : '#fce2df';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(tag, ep.x, ep.y - 26.5);
+                ctx.restore();
+              }
             }
           }
         }
@@ -1886,7 +2100,7 @@ function Canvas2DHexMap({
             }
           }
           const cp = axialToPixel(centerCoord[0], centerCoord[1]);
-          ctx.fillStyle = 'rgba(16, 24, 28, 0.92)';
+          ctx.fillStyle = 'rgba(14, 21, 26, 0.94)';
           ctx.strokeStyle = info.ok ? '#5fa86b' : '#c85a53';
           ctx.lineWidth = 1.5;
           const badge = info.ok ? 'Основать город' : (info.reason ?? 'Нельзя');
@@ -1929,15 +2143,15 @@ function Canvas2DHexMap({
             ctx.arc(ep.x, ep.y, 17 + pulse * 3, 0, Math.PI * 2);
             ctx.stroke();
             // Damage preview tag
-            ctx.fillStyle = 'rgba(122, 24, 20, 0.94)';
-            ctx.strokeStyle = '#ff9890';
+            ctx.fillStyle = 'rgba(104, 22, 18, 0.94)';
+            ctx.strokeStyle = '#f0948c';
             ctx.lineWidth = 1.2;
             ctx.beginPath();
             ctx.roundRect(ep.x - 18, ep.y - 31, 36, 15, 4);
             ctx.fill();
             ctx.stroke();
-            ctx.fillStyle = '#ffe5e3';
-            ctx.font = 'bold 10px sans-serif';
+            ctx.fillStyle = '#fce2df';
+            ctx.font = `700 10px ${MAP_FONT}`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(`−${dmg}`, ep.x, ep.y - 23.5);
@@ -1949,7 +2163,7 @@ function Canvas2DHexMap({
               const cp = axialToPixel(selCity.q, selCity.r);
               const hp = axialToPixel(hoveredEnemy.q, hoveredEnemy.r);
               ctx.save();
-              ctx.strokeStyle = '#ff5a52';
+              ctx.strokeStyle = '#e86058';
               ctx.lineWidth = 2.8;
               ctx.setLineDash([6, 4]);
               ctx.beginPath();
@@ -1962,10 +2176,12 @@ function Canvas2DHexMap({
           }
         }
 
-        if (sTile) {
-          const sp = axialToPixel(sTile[0], sTile[1]);
+        // Anchor selection hex cleanly to the selected unit's real live coordinates if a unit is selected
+        const effectiveSelTile: Coord | null = selUnit ? [selUnit.q, selUnit.r] : sTile;
+        if (effectiveSelTile) {
+          const sp = axialToPixel(effectiveSelTile[0], effectiveSelTile[1]);
           drawHexPath(hexCorners(sp.x, sp.y, HEX_SIZE - 1.5));
-          ctx.strokeStyle = '#f5d47a';
+          ctx.strokeStyle = '#f2cf68';
           ctx.lineWidth = 2.8;
           ctx.stroke();
         }
@@ -1973,53 +2189,93 @@ function Canvas2DHexMap({
         if (hTile) {
           const hp = axialToPixel(hTile[0], hTile[1]);
           drawHexPath(hexCorners(hp.x, hp.y, HEX_SIZE - 2));
-          ctx.strokeStyle = shotMode ? 'rgba(255, 110, 98, 0.9)' : 'rgba(255, 255, 255, 0.72)';
+          ctx.strokeStyle = shotMode || atkMode ? 'rgba(248, 108, 98, 0.9)' : 'rgba(235, 226, 204, 0.65)';
           ctx.lineWidth = 1.8;
           ctx.stroke();
 
-          if (selUnit && selUnit.owner === v.mySeatId && selUnit.moves > 0 && (hTile[0] !== selUnit.q || hTile[1] !== selUnit.r)) {
+          if (selUnit && selUnit.owner === v.mySeatId && (hTile[0] !== selUnit.q || hTile[1] !== selUnit.r)) {
             const sp = axialToPixel(selUnit.q, selUnit.r);
             const dist = hexDist([selUnit.q, selUnit.r], hTile);
             const enemyAt = v.units.find((u) => u.q === hTile[0] && u.r === hTile[1] && u.owner !== v.mySeatId);
             const enemyCityAt = tileMap.get(tileKey(hTile[0], hTile[1]))?.city;
             const targetIsEnemyCity = Boolean(enemyCityAt && enemyCityAt.owner !== v.mySeatId);
-            const isAttack = Boolean((enemyAt || targetIsEnemyCity) && !selUnit.civilian && dist <= Math.max(1, selUnit.range));
-            if (isAttack) {
-              ctx.fillStyle = '#c85a53';
+            const isEnemyHover = Boolean((enemyAt || targetIsEnemyCity) && !selUnit.civilian);
+            const isAttackInRange = isEnemyHover && dist <= Math.max(1, selUnit.range);
+            if (isAttackInRange) {
+              const fc = enemyAt
+                ? previewCombatForecast(v, tileMap, selUnit, 'unit', enemyAt.id, elapsedSinceViewMs)
+                : targetIsEnemyCity
+                  ? previewCombatForecast(v, tileMap, selUnit, 'city', enemyCityAt!.id, elapsedSinceViewMs)
+                  : null;
+
+              // Draw flanking ally arrows when melee attack gets flanking bonus
+              if (fc && fc.flankingBonusPct > 0 && !fc.ranged) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(242, 206, 86, 0.72)';
+                ctx.lineWidth = 1.8;
+                ctx.setLineDash([4, 3]);
+                for (const ally of v.units) {
+                  if (ally.id === selUnit.id || ally.owner !== v.mySeatId || ally.civilian) continue;
+                  if (hexDist([ally.q, ally.r], hTile) === 1) {
+                    const ap = axialToPixel(ally.q, ally.r);
+                    ctx.beginPath();
+                    ctx.moveTo(ap.x, ap.y);
+                    ctx.lineTo(hp.x, hp.y);
+                    ctx.stroke();
+                  }
+                }
+                ctx.setLineDash([]);
+                ctx.restore();
+              }
+
+              // Directional dotted strike line
+              ctx.save();
+              ctx.fillStyle = fc?.canAttack ? '#e06259' : '#c4964e';
               for (let i = 1; i < 6; i++) {
                 const t = i / 6;
                 ctx.beginPath();
                 ctx.arc(sp.x + (hp.x - sp.x) * t, sp.y + (hp.y - sp.y) * t, 3.4, 0, Math.PI * 2);
                 ctx.fill();
               }
-              const fc = enemyAt
-                ? previewCombatForecast(v, tileMap, selUnit, 'unit', enemyAt.id)
-                : targetIsEnemyCity
-                  ? previewCombatForecast(v, tileMap, selUnit, 'city', enemyCityAt!.id)
-                  : null;
-              if (fc && fc.canAttack) {
-                const tag = fc.ranged ? `−${fc.attackerDamage}` : `−${fc.attackerDamage} / −${fc.defenderDamage}`;
+              ctx.restore();
+
+              if (fc) {
+                const lethal = fc.canAttack && fc.defenderHpAfter <= 0;
+                const selfDies = fc.canAttack && fc.attackerHpAfter <= 0;
+                const tag = !fc.canAttack
+                  ? (fc.reason ?? 'Нельзя')
+                  : lethal
+                    ? `Убьёт! −${fc.attackerDamage}${fc.ranged ? '' : ` / −${fc.defenderDamage}`}`
+                    : selfDies
+                      ? `Опасно! −${fc.attackerDamage} / −${fc.defenderDamage}`
+                      : fc.ranged
+                        ? `−${fc.attackerDamage}`
+                        : `−${fc.attackerDamage} / −${fc.defenderDamage}`;
                 ctx.save();
                 ctx.font = `700 10px ${MAP_FONT}`;
-                const tw = Math.max(40, ctx.measureText(tag).width + 12);
-                ctx.fillStyle = 'rgba(16, 24, 28, 0.94)';
-                ctx.strokeStyle = '#c85a53';
+                const tw = Math.max(46, ctx.measureText(tag).width + 14);
+                ctx.fillStyle = !fc.canAttack
+                  ? 'rgba(22, 26, 30, 0.94)'
+                  : lethal
+                    ? 'rgba(24, 58, 34, 0.95)'
+                    : 'rgba(18, 24, 28, 0.95)';
+                ctx.strokeStyle = !fc.canAttack ? '#b8944e' : lethal ? '#7ad48c' : '#d66159';
                 ctx.lineWidth = 1.4;
                 ctx.beginPath();
-                ctx.roundRect(hp.x - tw / 2, hp.y - 34, tw, 16, 3);
+                ctx.roundRect(hp.x - tw / 2, hp.y - 36, tw, 17, 3);
                 ctx.fill();
                 ctx.stroke();
-                ctx.fillStyle = '#f5cdc9';
+                ctx.fillStyle = !fc.canAttack ? '#e2cb92' : lethal ? '#d2f7d8' : '#f7d4d0';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(tag, hp.x, hp.y - 26);
+                ctx.fillText(tag, hp.x, hp.y - 27.5);
                 ctx.restore();
               }
-            } else {
+            } else if (selUnit.moves > 0 && !atkMode) {
               const path = previewUnitPath(v, tileMap, selUnit, hTile);
               if (path.length > 0) {
                 ctx.save();
-                ctx.strokeStyle = '#f5d47a';
+                ctx.strokeStyle = '#e8c96b';
                 ctx.lineWidth = 3;
                 ctx.setLineDash([6, 5]);
                 ctx.beginPath();
@@ -2033,14 +2289,14 @@ function Canvas2DHexMap({
 
                 const last = path[path.length - 1]!;
                 const lp = axialToPixel(last.coord[0], last.coord[1]);
-                ctx.fillStyle = '#111a1e';
-                ctx.strokeStyle = '#dfc282';
+                ctx.fillStyle = '#0f171c';
+                ctx.strokeStyle = '#d4ba7c';
                 ctx.lineWidth = 2;
                 ctx.beginPath();
                 ctx.arc(lp.x, lp.y, 11, 0, Math.PI * 2);
                 ctx.fill();
                 ctx.stroke();
-                ctx.fillStyle = '#dfc282';
+                ctx.fillStyle = '#e4d097';
                 ctx.font = `700 11px ${MAP_FONT}`;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
@@ -2210,12 +2466,23 @@ function Canvas2DHexMap({
           const bx = x - bannerW / 2;
           const by = y + 11;
 
-          if (city.hp < city.maxHp) {
-            const pct = Math.max(0, city.hp / city.maxHp);
-            ctx.fillStyle = '#2a1a1a';
-            ctx.fillRect(bx + 2, by - 4, bannerW - 4, 3.2);
-            ctx.fillStyle = pct > 0.5 ? '#5fa86b' : '#c85a53';
-            ctx.fillRect(bx + 2, by - 4, (bannerW - 4) * pct, 3.2);
+          if (city.hp < city.maxHp || cityHpTrailsRef.current.has(city.id)) {
+            const pct = Math.max(0, city.hp / Math.max(1, city.maxHp));
+            ctx.fillStyle = '#1b1111';
+            ctx.fillRect(bx + 2, by - 4.5, bannerW - 4, 3.6);
+            const cTrail = cityHpTrailsRef.current.get(city.id);
+            if (cTrail) {
+              const tp = (now - cTrail.startTime) / cTrail.duration;
+              if (tp >= 1) {
+                cityHpTrailsRef.current.delete(city.id);
+              } else {
+                const trailPct = pct + (cTrail.fromPct - pct) * (1 - tp);
+                ctx.fillStyle = 'rgba(240, 128, 120, 0.82)';
+                ctx.fillRect(bx + 2, by - 4.5, (bannerW - 4) * Math.max(pct, trailPct), 3.6);
+              }
+            }
+            ctx.fillStyle = pct > 0.5 ? '#5fa86b' : '#cf5c54';
+            ctx.fillRect(bx + 2, by - 4.5, (bannerW - 4) * pct, 3.6);
           }
 
           // Banner background with nation color accent bar
@@ -2223,7 +2490,7 @@ function Canvas2DHexMap({
           ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
           ctx.shadowBlur = 6;
           ctx.fillStyle = 'rgba(13, 20, 24, 0.95)';
-          ctx.strokeStyle = city.id === sCityId ? '#f2d374' : col;
+          ctx.strokeStyle = city.id === sCityId ? '#e8c96b' : col;
           ctx.lineWidth = city.id === sCityId ? 2.4 : 1.7;
           ctx.beginPath();
           ctx.roundRect(bx, by, bannerW, bannerH, 4);
@@ -2249,10 +2516,10 @@ function Canvas2DHexMap({
 
           const textCenterX = bx + 22 + (bannerW - 24) / 2;
           if (isCap) {
-            drawVectorStar(ctx, textCenterX - nameW / 2 - 7, by + 10.5, 4.6, 2.1, '#f2d374');
+            drawVectorStar(ctx, textCenterX - nameW / 2 - 7, by + 10.5, 4.6, 2.1, '#e8c96b');
           }
 
-          ctx.fillStyle = '#f5eedc';
+          ctx.fillStyle = '#e4dcc8';
           ctx.font = `700 11px ${MAP_FONT}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -2269,20 +2536,41 @@ function Canvas2DHexMap({
 
           if (subText) {
             ctx.font = `600 9.5px ${MAP_FONT}`;
-            ctx.fillStyle = isAuto ? '#b8ae97' : '#ebd08a';
+            ctx.fillStyle = isAuto ? '#a69d8b' : '#d4ba7c';
             ctx.fillText(subText, x, by + 27.5);
 
             if (detail?.queue[0]) {
               const bp = Math.max(0, Math.min(1, detail.queue[0].invested / Math.max(1, detail.queue[0].cost)));
               ctx.fillStyle = '#090e10';
               ctx.fillRect(bx + 6, by + 32, bannerW - 12, 2.4);
-              ctx.fillStyle = '#e0a94c';
+              ctx.fillStyle = '#c7943e';
               ctx.fillRect(bx + 6, by + 32, (bannerW - 12) * bp, 2.4);
             }
           }
         }
 
-        // 4. Units (ground shadows, dual-color beveled medallions, auto-contrasted vector silhouettes)
+        // 3.5 Dying unit fade-out ghosts so kills feel crisp and legible
+        deadGhostsRef.current = deadGhostsRef.current.filter((dg) => {
+          const p = (now - dg.startTime) / dg.duration;
+          if (p >= 1) return false;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, (1 - p) * 0.85);
+          const scale = 1 - p * 0.35;
+          ctx.translate(dg.x, dg.y);
+          ctx.scale(scale, scale);
+          ctx.fillStyle = dg.col;
+          ctx.beginPath();
+          ctx.arc(0, 0, 13.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#e05c55';
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+          drawUnitVectorGlyph(ctx, dg.type, 0, 0, contrastOnColor(dg.col));
+          ctx.restore();
+          return true;
+        });
+
+        // 4. Units (ground shadows, dual-color beveled medallions, melee lunges, HP drain trails & cooldown arcs)
         const unitBuckets = new Map<string, UnitView[]>();
         for (const u of v.units) {
           const k = tileKey(u.q, u.r);
@@ -2296,7 +2584,7 @@ function Canvas2DHexMap({
             const seat = seatMap.get(u.owner);
             const nation = seat ? NATION_BY_ID[seat.nation as NationId] : undefined;
             const col = nation?.color ?? '#888888';
-            const sec = nation?.secondaryColor ?? '#f5f0e2';
+            const sec = nation?.secondaryColor ?? '#e4dcc8';
             const glyphCol = contrastOnColor(col);
 
             const targetBase = axialToPixel(u.q, u.r);
@@ -2314,37 +2602,70 @@ function Canvas2DHexMap({
               }
             }
 
+            // Smooth melee strike lunge offset (no camera shake!)
+            let lungeX = 0;
+            let lungeY = 0;
+            const lg = lungesRef.current.get(u.id);
+            if (lg) {
+              const p = (now - lg.startTime) / lg.duration;
+              if (p >= 1) {
+                lungesRef.current.delete(u.id);
+              } else {
+                const k = Math.sin(p * Math.PI);
+                lungeX = lg.dx * k;
+                lungeY = lg.dy * k;
+              }
+            }
+
             const hasCity = Boolean(tileMap.get(tileKey(u.q, u.r))?.city);
             const ox = list.length > 1 ? (idx === 0 ? -12 : 12) : 0;
             const oy = hasCity ? -17 : -3;
-            const ux = base.x + ox;
-            const uy = base.y + oy;
+            const ux = base.x + ox + lungeX;
+            const uy = base.y + oy + lungeY;
 
             const isOwn = u.owner === v.mySeatId;
+            const isEnemyAtWar = !isOwn && seat?.relation === 'war';
             const isSelected = u.id === sUnitId;
             const canAct = isOwn && u.moves > 0 && !u.skipped && !u.fortified && !u.autoExplore;
             const isDone = isOwn && !isSelected && !canAct && !u.fortified && !u.autoExplore;
+            const liveCdMs = isOwn ? Math.max(0, u.cooldownLeftMs - elapsedSinceViewMs) : 0;
 
             ctx.save();
             if (isDone) ctx.globalAlpha = 0.62;
 
             // Ground drop shadow for instant figure-ground pop
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
             ctx.beginPath();
             ctx.ellipse(ux, uy + 11.5, 11.5, 4, 0, 0, Math.PI * 2);
             ctx.fill();
 
             if (isSelected) {
-              ctx.strokeStyle = '#f5d47a';
+              ctx.strokeStyle = '#f5d469';
               ctx.lineWidth = 3;
               ctx.beginPath();
-              ctx.arc(ux, uy, 17.5 + pulse * 1.6, 0, Math.PI * 2);
+              ctx.arc(ux, uy, 17.5 + pulse * 1.4, 0, Math.PI * 2);
               ctx.stroke();
             } else if (canAct) {
-              ctx.strokeStyle = `rgba(242, 211, 116, ${0.48 + 0.46 * pulse})`;
-              ctx.lineWidth = 2.3;
+              ctx.strokeStyle = `rgba(245, 208, 72, ${0.58 + 0.34 * pulse})`;
+              ctx.lineWidth = 2.2;
               ctx.beginPath();
-              ctx.arc(ux, uy, 16 + pulse * 2.1, 0, Math.PI * 2);
+              ctx.arc(ux, uy, 16 + pulse * 1.6, 0, Math.PI * 2);
+              ctx.stroke();
+            } else if (isEnemyAtWar) {
+              ctx.strokeStyle = 'rgba(232, 88, 78, 0.85)';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.arc(ux, uy, 15.8, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+
+            // Live 5s simultaneous-combat cooldown countdown arc
+            if (liveCdMs > 0) {
+              const cdFrac = Math.min(1, liveCdMs / ATTACK_COOLDOWN_MS);
+              ctx.strokeStyle = '#e5a44c';
+              ctx.lineWidth = 2.4;
+              ctx.beginPath();
+              ctx.arc(ux, uy, 18.8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cdFrac);
               ctx.stroke();
             }
 
@@ -2377,7 +2698,7 @@ function Canvas2DHexMap({
               ctx.strokeStyle = '#0e161a';
               ctx.lineWidth = 3;
               ctx.stroke();
-              ctx.strokeStyle = '#f2d374';
+              ctx.strokeStyle = '#e8c96b';
               ctx.lineWidth = 1.6;
               ctx.stroke();
             } else {
@@ -2396,16 +2717,27 @@ function Canvas2DHexMap({
             drawUnitVectorGlyph(ctx, u.type, ux + 0.8, uy + 1, 'rgba(0, 0, 0, 0.42)');
             drawUnitVectorGlyph(ctx, u.type, ux, uy, glyphCol);
 
-            // Unit HP bar with dark border
+            // Unit HP bar with dark border & damage-drain ghost trail
             const hpPct = Math.max(0, u.hp / 100);
-            ctx.fillStyle = '#0a1014';
-            ctx.fillRect(ux - 14, uy + 14.5, 28, 4.5);
-            ctx.fillStyle = hpPct > 0.55 ? '#6fd480' : hpPct > 0.3 ? '#e5aa4c' : '#e05c55';
-            ctx.fillRect(ux - 13, uy + 15.5, 26 * hpPct, 2.5);
+            ctx.fillStyle = '#090e12';
+            ctx.fillRect(ux - 14.5, uy + 14.5, 29, 5);
+            const uTrail = hpTrailsRef.current.get(u.id);
+            if (uTrail) {
+              const tp = (now - uTrail.startTime) / uTrail.duration;
+              if (tp >= 1) {
+                hpTrailsRef.current.delete(u.id);
+              } else {
+                const trailPct = hpPct + (uTrail.fromPct - hpPct) * (1 - tp);
+                ctx.fillStyle = 'rgba(244, 132, 124, 0.85)';
+                ctx.fillRect(ux - 13.5, uy + 15.5, 27 * Math.max(hpPct, trailPct), 3);
+              }
+            }
+            ctx.fillStyle = hpPct > 0.55 ? '#68c97a' : hpPct > 0.3 ? '#e0a648' : '#de5b54';
+            ctx.fillRect(ux - 13.5, uy + 15.5, 27 * hpPct, 3);
 
-            // Ready dot on bottom-left corner when unit can still act
+            // Yellow ready dot on bottom-left corner when unit can still act
             if (canAct) {
-              ctx.fillStyle = '#6fd480';
+              ctx.fillStyle = '#f5d04c';
               ctx.strokeStyle = '#0e161a';
               ctx.lineWidth = 1.4;
               ctx.beginPath();
@@ -2417,13 +2749,13 @@ function Canvas2DHexMap({
             // Fortify defense bonus mini-badge
             if (u.fortified && u.promotionsReady === 0) {
               ctx.fillStyle = '#0e161a';
-              ctx.strokeStyle = '#dfc282';
+              ctx.strokeStyle = '#d4ba7c';
               ctx.lineWidth = 0.8;
               ctx.beginPath();
               ctx.roundRect(ux + 2, uy - 16, 18, 10.5, 2);
               ctx.fill();
               ctx.stroke();
-              ctx.fillStyle = '#f2d374';
+              ctx.fillStyle = '#e8c96b';
               ctx.font = `700 7.5px ${MAP_FONT}`;
               ctx.textAlign = 'center';
               ctx.textBaseline = 'middle';
@@ -2432,7 +2764,7 @@ function Canvas2DHexMap({
 
             // Promotion ready golden vector chevron badge
             if (u.promotionsReady > 0) {
-              ctx.fillStyle = '#f2d374';
+              ctx.fillStyle = '#e8c96b';
               ctx.strokeStyle = '#0e161a';
               ctx.lineWidth = 1.4;
               ctx.beginPath();
@@ -2460,7 +2792,7 @@ function Canvas2DHexMap({
           });
         }
 
-        // 5. Focus ripple (clicking notification)
+        // 5. Focus ripple (clicking notification or cycling units)
         if (pulseRef.current) {
           const dt = now - pulseRef.current.startTime;
           if (dt < 1200) {
@@ -2510,7 +2842,7 @@ function Canvas2DHexMap({
           ctx.quadraticCurveTo(midX, midY, qx, qy);
           ctx.stroke();
           ctx.globalAlpha = 1;
-          ctx.fillStyle = '#fff5d1';
+          ctx.fillStyle = '#f5e8c2';
           ctx.beginPath();
           ctx.arc(qx, qy, 4, 0, Math.PI * 2);
           ctx.fill();
@@ -2529,7 +2861,7 @@ function Canvas2DHexMap({
           ctx.font = `700 13.5px ${MAP_FONT}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.strokeStyle = '#0d1518';
+          ctx.strokeStyle = '#0a1014';
           ctx.lineWidth = 3.5;
           ctx.strokeText(po.text, po.x, po.y - rise);
           ctx.fillStyle = po.color;
@@ -2541,14 +2873,15 @@ function Canvas2DHexMap({
         ctx.restore();
 
         // Update canvas cursor for targeting clarity
-        if (shotMode) canvas.style.cursor = 'crosshair';
+        if (shotMode || atkMode) canvas.style.cursor = 'crosshair';
         else if (dragRef.current.active && dragRef.current.moved) canvas.style.cursor = 'grabbing';
         else if (
           hTile &&
           selUnit &&
           selUnit.owner === v.mySeatId &&
           !selUnit.civilian &&
-          v.units.some((u) => u.q === hTile[0] && u.r === hTile[1] && u.owner !== v.mySeatId && seatMap.get(u.owner)?.relation === 'war')
+          (v.units.some((u) => u.q === hTile[0] && u.r === hTile[1] && u.owner !== v.mySeatId && seatMap.get(u.owner)?.relation === 'war') ||
+            Boolean(tileMap.get(tileKey(hTile[0], hTile[1]))?.city && tileMap.get(tileKey(hTile[0], hTile[1]))?.city?.owner !== v.mySeatId && seatMap.get(tileMap.get(tileKey(hTile[0], hTile[1]))!.city!.owner)?.relation === 'war'))
         ) {
           canvas.style.cursor = 'crosshair';
         } else {

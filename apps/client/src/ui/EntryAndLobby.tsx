@@ -150,10 +150,10 @@ export function EntryFolioScreen(p: EntryProps) {
                   <span className="atlas-dossier-trait">{activeNation.traitName}</span>
                 </div>
                 <div className="atlas-dossier-desc">{activeNation.traitDescription}</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap', fontSize: 11, color: '#5c4b34' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap', fontSize: 11, color: 'var(--text-muted)' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                    <span style={{ width: 10, height: 10, borderRadius: 2, background: activeNation.color, border: '1px solid #3d3122' }} />
-                    <span style={{ width: 10, height: 10, borderRadius: 2, background: activeNation.secondaryColor, border: '1px solid #3d3122' }} />
+                    <span style={{ width: 10, height: 10, borderRadius: 2, background: activeNation.color, border: '1px solid rgba(228, 220, 200, 0.35)' }} />
+                    <span style={{ width: 10, height: 10, borderRadius: 2, background: activeNation.secondaryColor, border: '1px solid rgba(228, 220, 200, 0.35)' }} />
                   </span>
                   <span>Города: {activeNation.capitalNames.slice(0, 4).join(', ')}</span>
                 </div>
@@ -403,7 +403,7 @@ export function CustomLobbyScreen(p: LobbyProps) {
         <section className="atlas-folio">
           <div className="atlas-title-row">
             <h1 style={{ fontSize: 38 }}>Комната {p.lobby.roomId}</h1>
-            <span className="atlas-edition" style={{ color: p.connected ? '#2e6b3d' : '#9c5c19' }}>
+            <span className="atlas-edition" style={{ color: p.connected ? 'var(--ok-bright)' : 'var(--amber)' }}>
               {p.connected ? 'В сети' : 'Подключение...'}
             </span>
           </div>
@@ -429,7 +429,7 @@ export function CustomLobbyScreen(p: LobbyProps) {
                     <td>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                         {s.displayName}
-                        {s.id === p.lobby.hostSeatId && <Icon name="crown" size={13} style={{ color: '#8f2c22' }} />}
+                        {s.id === p.lobby.hostSeatId && <Icon name="crown" size={13} style={{ color: 'var(--gold-bright)' }} />}
                       </span>
                     </td>
                     <td>
@@ -443,7 +443,7 @@ export function CustomLobbyScreen(p: LobbyProps) {
                       </span>
                     </td>
                     <td>{s.controller === 'bot' ? 'Бот' : 'Игрок'}</td>
-                    <td>{s.ready ? <strong style={{ color: '#2e6b3d' }}>Готов</strong> : 'Ожидает'}</td>
+                    <td>{s.ready ? <strong style={{ color: 'var(--ok-bright)' }}>Готов</strong> : 'Ожидает'}</td>
                   </tr>
                 );
               })}

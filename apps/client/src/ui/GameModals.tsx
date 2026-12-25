@@ -1243,7 +1243,7 @@ export function GameModals({
                 <div className="section-heading"><span>Горячие клавиши</span></div>
                 <div className="ruled-list">
                   <div className="ruled-row"><span><span className="kbd">WASD</span> / <span className="kbd">Стрелки</span> плавный сдвиг камеры · <span className="kbd">ЛКМ</span> выбрать / перетащить · <span className="kbd">Колесо</span> масштаб</span></div>
-                  <div className="ruled-row"><span><span className="kbd">ПКМ</span> атаковать, выстрелить городом или пройти по маршруту</span></div>
+                  <div className="ruled-row"><span><span className="kbd">ПКМ</span> атаковать, выстрелить городом или пройти по маршруту · <span className="kbd">Q</span> режим атаки отряда</span></div>
                   <div className="ruled-row"><span><span className="kbd">Tab</span> следующий свободный отряд · <span className="kbd">Space</span> центрировать выбор · <span className="kbd">G</span> к столице</span></div>
                   <div className="ruled-row"><span><span className="kbd">Y</span> слой доходов клеток · <span className="kbd">F</span> укрепить · <span className="kbd">H</span> лечить · <span className="kbd">E</span> авторазведка · <span className="kbd">B</span> основать город · <span className="kbd">S</span> пропустить · <span className="kbd">U</span> улучшить</span></div>
                   <div className="ruled-row"><span><span className="kbd">Enter</span> готовность · <span className="kbd">Esc</span> отмена прицела / закрыть окно / снять выбор</span></div>

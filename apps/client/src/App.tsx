@@ -45,7 +45,14 @@ import {
 import { sfx } from './audio/sfx';
 import { HexMapCanvas, type CameraState, type MapLayers, type MapPulse } from './map/HexMapCanvas';
 import { Minimap } from './map/Minimap';
-import { axialToPixel, getCityEnemiesInRange, hexDist, previewCombatForecast, tileKey } from './map/hexMath';
+import {
+  axialToPixel,
+  getCityEnemiesInRange,
+  getUnitAttackTargets,
+  hexDist,
+  previewCombatForecast,
+  tileKey,
+} from './map/hexMath';
 import { VekaWsClient } from './network/wsClient';
 import { CustomLobbyScreen, EntryFolioScreen } from './ui/EntryAndLobby';
 import { GameModals, type ModalId } from './ui/GameModals';
@@ -106,6 +113,7 @@ export function App() {
   const [mySeatId, setMySeatId] = useState<string | null>(null);
   const [lobby, setLobby] = useState<RoomLobbyInfo | null>(null);
   const [view, setView] = useState<PlayerView | null>(null);
+  const [viewReceivedAt, setViewReceivedAt] = useState<number>(() => Date.now());
   const [connected, setConnected] = useState(false);
 
   // Entry form state
@@ -126,6 +134,8 @@ export function App() {
   const [selectedCityId, setSelectedCityId] = useState<string | null>(null);
   const [hoveredTile, setHoveredTile] = useState<Coord | null>(null);
   const [cityShotMode, setCityShotMode] = useState(false);
+  const [attackMode, setAttackMode] = useState(false);
+  const [warPromptSeat, setWarPromptSeat] = useState<string | null>(null);
   const [focusPulse, setFocusPulse] = useState<MapPulse | null>(null);
   const [notifications, setNotifications] = useState<NotifItem[]>([]);
   const [celebration, setCelebration] = useState<CelebrationItem | null>(null);
@@ -154,6 +164,12 @@ export function App() {
   const journalOpenRef = useRef(false);
   const celebTimerRef = useRef<number | null>(null);
   const ribbonTimerRef = useRef<number | null>(null);
+  const camAnimRef = useRef<number | null>(null);
+  const cameraRef = useRef(camera);
+  const viewportRef = useRef(viewportSize);
+  const cycledUnitIdsRef = useRef<Set<string>>(new Set());
+  cameraRef.current = camera;
+  viewportRef.current = viewportSize;
   journalOpenRef.current = journalOpen;
 
   const showToast = useCallback((text: string) => {
@@ -203,8 +219,12 @@ export function App() {
           }
 
           setView(msg.view);
+          setViewReceivedAt(Date.now());
           setMySeatId(msg.view.mySeatId);
           setLobby(null);
+          if (msg.view.turn !== lastTurnRef.current) {
+            cycledUnitIdsRef.current.clear();
+          }
 
           if (!centeredOnceRef.current) {
             const cap = msg.view.cities.find((c) => c.isCapital) ?? msg.view.cities[0];
@@ -505,49 +525,155 @@ export function App() {
     [selectedTile, tileMap],
   );
 
+  const elapsedSinceViewMs = Math.max(0, nowTick - viewReceivedAt);
+
+  // Sync selectedTile when the selected unit actually moves (never leaves yellow hex behind on a blocked tile)
+  useEffect(() => {
+    if (selectedUnit) {
+      setSelectedTile((prev) =>
+        prev && prev[0] === selectedUnit.q && prev[1] === selectedUnit.r ? prev : [selectedUnit.q, selectedUnit.r],
+      );
+    } else if (attackMode) {
+      setAttackMode(false);
+    }
+  }, [selectedUnit, attackMode]);
+
+  const unitAttackTargets = useMemo(
+    () => (view && selectedUnit ? getUnitAttackTargets(view, selectedUnit, elapsedSinceViewMs) : []),
+    [view, selectedUnit, elapsedSinceViewMs],
+  );
+
+  useEffect(() => {
+    if (attackMode && unitAttackTargets.length === 0) {
+      setAttackMode(false);
+    }
+  }, [attackMode, unitAttackTargets.length]);
+
   const forecast = useMemo(() => {
     if (!view || !selectedUnit || selectedUnit.owner !== view.mySeatId || !hoveredTile) return null;
     const enemyUnit = view.units.find((u) => u.q === hoveredTile[0] && u.r === hoveredTile[1] && u.owner !== view.mySeatId);
     if (enemyUnit) {
-      return previewCombatForecast(view, tileMap, selectedUnit, 'unit', enemyUnit.id);
+      return previewCombatForecast(view, tileMap, selectedUnit, 'unit', enemyUnit.id, elapsedSinceViewMs);
     }
     const tile = tileMap.get(tileKey(hoveredTile[0], hoveredTile[1]));
     if (tile?.city && tile.city.owner !== view.mySeatId) {
-      return previewCombatForecast(view, tileMap, selectedUnit, 'city', tile.city.id);
+      return previewCombatForecast(view, tileMap, selectedUnit, 'city', tile.city.id, elapsedSinceViewMs);
     }
     return null;
-  }, [view, selectedUnit, hoveredTile, tileMap]);
+  }, [view, selectedUnit, hoveredTile, tileMap, elapsedSinceViewMs]);
 
-  const jumpToCoord = useCallback((coord: Coord, pulseColor = '#dfc282') => {
-    const p = axialToPixel(coord[0], coord[1]);
-    setCamera((c) => ({ ...c, x: p.x, y: p.y }));
-    setFocusPulse({ id: pulseCounterRef.current++, coord, color: pulseColor });
+  const cancelCameraGlide = useCallback(() => {
+    if (camAnimRef.current !== null) {
+      cancelAnimationFrame(camAnimRef.current);
+      camAnimRef.current = null;
+    }
   }, []);
+
+  const panToWorld = useCallback(
+    (targetX: number, targetY: number, durationMs = 240) => {
+      cancelCameraGlide();
+      const start = cameraRef.current;
+      const dx = targetX - start.x;
+      const dy = targetY - start.y;
+      if (Math.hypot(dx, dy) < 4) {
+        setCamera((c) => ({ ...c, x: targetX, y: targetY }));
+        return;
+      }
+      const t0 = performance.now();
+      const step = (ts: number) => {
+        const p = Math.min(1, (ts - t0) / durationMs);
+        const ease = 1 - Math.pow(1 - p, 3);
+        setCamera((c) => ({
+          ...c,
+          x: start.x + dx * ease,
+          y: start.y + dy * ease,
+        }));
+        if (p < 1) {
+          camAnimRef.current = requestAnimationFrame(step);
+        } else {
+          camAnimRef.current = null;
+        }
+      };
+      camAnimRef.current = requestAnimationFrame(step);
+    },
+    [cancelCameraGlide],
+  );
+
+  useEffect(() => cancelCameraGlide, [cancelCameraGlide]);
+
+  const isCoordComfortablyOnScreen = useCallback((coord: Coord): boolean => {
+    const p = axialToPixel(coord[0], coord[1]);
+    const cam = cameraRef.current;
+    const vp = viewportRef.current;
+    const sx = (p.x - cam.x) * cam.zoom;
+    const sy = (p.y - cam.y) * cam.zoom;
+    return Math.abs(sx) <= vp.w * 0.34 && Math.abs(sy) <= vp.h * 0.3;
+  }, []);
+
+  const jumpToCoord = useCallback(
+    (coord: Coord, pulseColor = '#d4ba7c', opts?: { onlyIfOffscreen?: boolean }) => {
+      setFocusPulse({ id: pulseCounterRef.current++, coord, color: pulseColor });
+      if (opts?.onlyIfOffscreen && isCoordComfortablyOnScreen(coord)) {
+        return;
+      }
+      const p = axialToPixel(coord[0], coord[1]);
+      panToWorld(p.x, p.y);
+    },
+    [isCoordComfortablyOnScreen, panToWorld],
+  );
 
   const hoveredTileObj = useMemo(
     () => (hoveredTile ? tileMap.get(tileKey(hoveredTile[0], hoveredTile[1])) ?? null : null),
     [hoveredTile, tileMap],
   );
 
-  const cycleFreeUnit = useCallback(() => {
-    if (!view) return;
-    const free = view.units.filter(
-      (u) => u.owner === view.mySeatId && !u.skipped && !u.fortified && !u.autoExplore && u.moves > 0,
-    );
-    if (free.length === 0) {
-      showToast('Все отряды сходили');
-      return;
-    }
-    const curIdx = free.findIndex((u) => u.id === selectedUnitId);
-    const next = free[(curIdx + 1) % free.length]!;
-    setSelectedUnitId(next.id);
-    setSelectedCityId(null);
-    setCityShotMode(false);
-    setSelectedTile([next.q, next.r]);
-    setDisbandConfirmId(null);
-    jumpToCoord([next.q, next.r], '#6fd480');
-    sfx.click();
-  }, [view, selectedUnitId, jumpToCoord, showToast]);
+  const cycleFreeUnit = useCallback(
+    (excludeUnitId?: string) => {
+      if (!view) return;
+      const free = view.units.filter(
+        (u) => u.owner === view.mySeatId && !u.skipped && !u.fortified && !u.autoExplore && u.moves > 0 && u.id !== excludeUnitId,
+      );
+      if (free.length === 0) {
+        if (!excludeUnitId) showToast('Все отряды сходили');
+        return;
+      }
+
+      // Spatially nearest unvisited actionable unit first so the camera stays on the current front
+      const curUnit = view.units.find((u) => u.id === (excludeUnitId ?? selectedUnitId));
+      const anchor = curUnit ? axialToPixel(curUnit.q, curUnit.r) : { x: cameraRef.current.x, y: cameraRef.current.y };
+
+      let pool = free.filter((u) => u.id !== selectedUnitId && !cycledUnitIdsRef.current.has(u.id));
+      if (pool.length === 0) {
+        cycledUnitIdsRef.current.clear();
+        pool = free.filter((u) => u.id !== selectedUnitId);
+      }
+      if (pool.length === 0) pool = free;
+
+      let next = pool[0]!;
+      let bestDist = Infinity;
+      for (const u of pool) {
+        const up = axialToPixel(u.q, u.r);
+        const d = Math.hypot(up.x - anchor.x, up.y - anchor.y);
+        if (d < bestDist) {
+          bestDist = d;
+          next = u;
+        }
+      }
+      cycledUnitIdsRef.current.add(next.id);
+
+      setSelectedUnitId(next.id);
+      setSelectedCityId(null);
+      setCityShotMode(false);
+      setAttackMode(false);
+      setWarPromptSeat(null);
+      setSelectedTile([next.q, next.r]);
+      setDisbandConfirmId(null);
+      // Do NOT yank the camera if the next unit is already visible right on the battlefield!
+      jumpToCoord([next.q, next.r], '#f5d04c', { onlyIfOffscreen: true });
+      sfx.click();
+    },
+    [view, selectedUnitId, jumpToCoord, showToast],
+  );
 
   const jumpToPromotableUnit = useCallback(() => {
     if (!view) return;
@@ -556,9 +682,11 @@ export function App() {
     setSelectedUnitId(u.id);
     setSelectedCityId(null);
     setCityShotMode(false);
+    setAttackMode(false);
+    setWarPromptSeat(null);
     setSelectedTile([u.q, u.r]);
     setDisbandConfirmId(null);
-    jumpToCoord([u.q, u.r], '#dfc282');
+    jumpToCoord([u.q, u.r], '#d4ba7c', { onlyIfOffscreen: true });
     sfx.click();
   }, [view, jumpToCoord]);
 
@@ -582,6 +710,8 @@ export function App() {
       if (e.key === 'Escape') {
         if (modal) setModal(null);
         else if (journalOpen) setJournalOpen(false);
+        else if (warPromptSeat) setWarPromptSeat(null);
+        else if (attackMode) setAttackMode(false);
         else if (cityShotMode) setCityShotMode(false);
         else {
           setSelectedUnitId(null);
@@ -612,29 +742,38 @@ export function App() {
           sfx.click();
           setSelectedCityId(cap.id);
           setSelectedUnitId(null);
+          setAttackMode(false);
+          setWarPromptSeat(null);
           setSelectedTile([cap.q, cap.r]);
-          jumpToCoord([cap.q, cap.r], '#dfc282');
+          jumpToCoord([cap.q, cap.r], '#d4ba7c');
         }
       } else if (!modal && selectedUnit && selectedUnit.owner === view.mySeatId && view.phase === 'active') {
-        const autoNext = () => {
-          window.setTimeout(() => cycleFreeUnit(), 180);
-        };
-        if ((lower === 'f' || lower === 'h') && !selectedUnit.civilian) {
+        if (lower === 'q' && !selectedUnit.civilian) {
+          if (unitAttackTargets.length > 0) {
+            e.preventDefault();
+            sfx.click();
+            setAttackMode((m) => !m);
+          } else {
+            showToast('Нет целей в радиусе атаки');
+          }
+        } else if ((lower === 'f' || lower === 'h') && !selectedUnit.civilian) {
           e.preventDefault();
           sfx.fortify();
+          setAttackMode(false);
           sendCommand({ type: 'FORTIFY', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
           if (lower === 'h') showToast('Отряд укреплён для ускоренного лечения');
-          autoNext();
+          cycleFreeUnit(selectedUnit.id);
         } else if (lower === 'e') {
           e.preventDefault();
           sfx.click();
+          setAttackMode(false);
           sendCommand({
             type: 'AUTO_EXPLORE',
             unit: selectedUnit.id,
             revision: selectedUnit.revision,
             enabled: !selectedUnit.autoExplore,
           } as Omit<Command, 'id' | 'turn'>);
-          if (!selectedUnit.autoExplore) autoNext();
+          if (!selectedUnit.autoExplore) cycleFreeUnit(selectedUnit.id);
         } else if (lower === 'b' && selectedUnit.type === 'settler') {
           e.preventDefault();
           sfx.found();
@@ -642,8 +781,9 @@ export function App() {
         } else if (lower === 's' && selectedUnit.moves > 0) {
           e.preventDefault();
           sfx.click();
+          setAttackMode(false);
           sendCommand({ type: 'SKIP', unit: selectedUnit.id, revision: selectedUnit.revision } as Omit<Command, 'id' | 'turn'>);
-          autoNext();
+          cycleFreeUnit(selectedUnit.id);
         } else if (lower === 'u') {
           const opts = UNIT_TYPES[selectedUnit.type as keyof typeof UNIT_TYPES]?.upgradesTo.filter((ut) => {
             const def = UNIT_TYPES[ut];
@@ -664,7 +804,21 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view, modal, journalOpen, cityShotMode, selectedUnit, selectedCity, cycleFreeUnit, sendCommand, jumpToCoord, showToast]);
+  }, [
+    view,
+    modal,
+    journalOpen,
+    cityShotMode,
+    attackMode,
+    warPromptSeat,
+    selectedUnit,
+    selectedCity,
+    unitAttackTargets.length,
+    cycleFreeUnit,
+    sendCommand,
+    jumpToCoord,
+    showToast,
+  ]);
 
   // Smooth WASD / Arrow keys camera panning (classic Civ comfort)
   useEffect(() => {
@@ -704,6 +858,7 @@ export function App() {
       if (k === 's' && selectedUnit) return;
       if (k === 'w' || k === 'a' || k === 's' || k === 'd' || k.startsWith('arrow')) {
         if (k.startsWith('arrow')) e.preventDefault();
+        cancelCameraGlide();
         held.add(k);
         if (rafId === null) {
           lastTs = 0;
@@ -723,7 +878,7 @@ export function App() {
       window.removeEventListener('keyup', onUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [view, modal, selectedUnit]);
+  }, [view, modal, selectedUnit, cancelCameraGlide]);
 
   const fireCityShot = useCallback(
     (cityId: string, targetUnitId: string, targetRevision: number) => {
@@ -737,6 +892,35 @@ export function App() {
       setCityShotMode(false);
     },
     [sendCommand],
+  );
+
+  const executeUnitAttack = useCallback(
+    (targetKind: 'unit' | 'city', targetId: string, targetRevision: number, targetOwner: string) => {
+      if (!view || !selectedUnit || selectedUnit.owner !== view.mySeatId) return;
+      const f = previewCombatForecast(view, tileMap, selectedUnit, targetKind, targetId, elapsedSinceViewMs);
+      if (f?.reason === 'Нужна война') {
+        setWarPromptSeat(targetOwner);
+        setAttackMode(false);
+        return;
+      }
+      if (!f || !f.canAttack) {
+        showToast(f?.reason ?? 'Невозможно атаковать');
+        return;
+      }
+      if (selectedUnit.ranged > 0) sfx.ranged();
+      else sfx.attack();
+      setAttackMode(false);
+      setWarPromptSeat(null);
+      sendCommand({
+        type: 'ATTACK',
+        unit: selectedUnit.id,
+        revision: selectedUnit.revision,
+        targetKind,
+        targetId,
+        targetRevision,
+      } as Omit<Command, 'id' | 'turn'>);
+    },
+    [view, selectedUnit, tileMap, elapsedSinceViewMs, sendCommand, showToast],
   );
 
   const handleTileClick = (coord: Coord) => {
@@ -756,6 +940,17 @@ export function App() {
       return;
     }
 
+    if (attackMode && selectedUnit && selectedUnit.owner === view.mySeatId) {
+      const target = unitAttackTargets.find((tgt) => tgt.q === coord[0] && tgt.r === coord[1]);
+      if (target) {
+        executeUnitAttack(target.kind, target.id, target.revision, target.owner);
+        return;
+      }
+      setAttackMode(false);
+      showToast('Режим атаки отменён');
+      return;
+    }
+
     const unitsHere = view.units.filter((u) => u.q === coord[0] && u.r === coord[1]);
     const myUnits = unitsHere.filter((u) => u.owner === view.mySeatId);
     const ownCity = view.cities.find((c) => c.q === coord[0] && c.r === coord[1]);
@@ -764,6 +959,8 @@ export function App() {
     setSelectedTile(coord);
     setDisbandConfirmId(null);
     setCityShotMode(false);
+    setAttackMode(false);
+    setWarPromptSeat(null);
 
     if (myUnits.length > 0) {
       const curIdx = myUnits.findIndex((u) => u.id === selectedUnitId);
@@ -814,39 +1011,18 @@ export function App() {
     const enemyCity = targetTile?.city && targetTile.city.owner !== view.mySeatId ? targetTile.city : null;
 
     if (enemyUnit && !selectedUnit.civilian) {
-      const f = previewCombatForecast(view, tileMap, selectedUnit, 'unit', enemyUnit.id);
-      if (f?.reason === 'Нужна война') {
-        showToast('Сначала объявите войну в окне Дипломатии');
-        return;
-      }
-      if (selectedUnit.ranged > 0) sfx.ranged();
-      else sfx.attack();
-      sendCommand({
-        type: 'ATTACK',
-        unit: selectedUnit.id,
-        revision: selectedUnit.revision,
-        targetKind: 'unit',
-        targetId: enemyUnit.id,
-        targetRevision: enemyUnit.revision,
-      } as Omit<Command, 'id' | 'turn'>);
+      executeUnitAttack('unit', enemyUnit.id, enemyUnit.revision, enemyUnit.owner);
       return;
     }
 
     if (enemyCity && !selectedUnit.civilian && hexDist([selectedUnit.q, selectedUnit.r], coord) <= Math.max(1, selectedUnit.range)) {
-      if (selectedUnit.ranged > 0) sfx.ranged();
-      else sfx.attack();
-      sendCommand({
-        type: 'ATTACK',
-        unit: selectedUnit.id,
-        revision: selectedUnit.revision,
-        targetKind: 'city',
-        targetId: enemyCity.id,
-        targetRevision: 0,
-      } as Omit<Command, 'id' | 'turn'>);
+      executeUnitAttack('city', enemyCity.id, 0, enemyCity.owner);
       return;
     }
 
     const dist = hexDist([selectedUnit.q, selectedUnit.r], coord);
+    setAttackMode(false);
+    setWarPromptSeat(null);
     if (dist === 1) {
       sfx.move();
       sendCommand({
@@ -855,7 +1031,6 @@ export function App() {
         revision: selectedUnit.revision,
         to: coord,
       } as Omit<Command, 'id' | 'turn'>);
-      setSelectedTile(coord);
     } else if (dist > 1) {
       sfx.move();
       sendCommand({
@@ -864,7 +1039,6 @@ export function App() {
         revision: selectedUnit.revision,
         to: coord,
       } as Omit<Command, 'id' | 'turn'>);
-      setSelectedTile(coord);
     }
   };
 
@@ -1075,15 +1249,18 @@ export function App() {
     <div style={{ ['--hud-scale' as string]: hudScale }}>
       <HexMapCanvas
         view={view}
+        viewReceivedAt={viewReceivedAt}
         selectedTile={selectedTile}
         selectedUnitId={selectedUnitId}
         selectedCityId={selectedCityId}
         hoveredTile={hoveredTile}
         cityShotMode={cityShotMode}
+        attackMode={attackMode}
         focusPulse={focusPulse}
         layers={layers}
         camera={camera}
         onCameraChange={setCamera}
+        onManualCameraInput={cancelCameraGlide}
         onViewportSize={(w, h) => setViewportSize({ w, h })}
         onTileClick={handleTileClick}
         onTileRightClick={handleTileRightClick}
@@ -1439,6 +1616,11 @@ export function App() {
                         ? <span className="status-badge ready">Готов</span>
                         : <span className="status-badge muted">Походил</span>
                     )}
+                    {selectedUnit.owner === view.mySeatId && Math.max(0, selectedUnit.cooldownLeftMs - elapsedSinceViewMs) > 0 && (
+                      <span className="status-badge gold tabular">
+                        <Icon name="timer" size={10} /> {(Math.max(0, selectedUnit.cooldownLeftMs - elapsedSinceViewMs) / 1000).toFixed(1)} с
+                      </span>
+                    )}
                     {selectedUnit.fortified && (
                       <span className="status-badge">
                         <Icon name="shield" size={10} /> +{selectedUnit.fortifiedTurns >= 2 ? 40 : 20}%
@@ -1458,7 +1640,7 @@ export function App() {
                       <button
                         className="btn btn-xs"
                         style={{ marginLeft: 'auto' }}
-                        onClick={cycleFreeUnit}
+                        onClick={() => cycleFreeUnit()}
                         title="Следующий свободный отряд (Tab)"
                       >
                         <Icon name="next" size={12} /> ({view.self.freeUnitsCount})
@@ -1539,6 +1721,37 @@ export function App() {
                   )}
                 </div>
               </div>
+              {selectedUnit.owner === view.mySeatId && warPromptSeat && (() => {
+                const wSeat = view.seats.find((s) => s.id === warPromptSeat);
+                const wNat = wSeat ? NATION_BY_ID[wSeat.nation as NationId] : undefined;
+                if (!wSeat || wSeat.relation === 'war') return null;
+                return (
+                  <div className="war-confirm-bar">
+                    <span>
+                      Объявить войну <strong>{wNat?.name ?? wSeat.displayName}</strong>?
+                    </span>
+                    <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                      <button
+                        className="btn btn-xs danger"
+                        onClick={() => {
+                          sfx.attack();
+                          sendCommand({ type: 'WAR', targetSeat: wSeat.id } as Omit<Command, 'id' | 'turn'>);
+                          setWarPromptSeat(null);
+                          showToast(`Война объявлена: ${wNat?.name ?? wSeat.displayName}`);
+                        }}
+                      >
+                        Война
+                      </button>
+                      <button className="btn btn-xs" onClick={() => setWarPromptSeat(null)}>Отмена</button>
+                    </div>
+                  </div>
+                );
+              })()}
+              {selectedUnit.owner === view.mySeatId && attackMode && (
+                <div className="ctx-sub" style={{ color: 'var(--danger-bright)', fontSize: 11.5 }}>
+                  Выберите подсвеченную цель на карте для удара (Esc — отмена)
+                </div>
+              )}
               {selectedUnit.owner === view.mySeatId && selectedUnit.promotionsReady > 0 && (
                 <div className="promo-row">
                   {(['assault', 'entrench', 'instant_heal'] as PromotionId[]).map((pid) => {
@@ -1566,6 +1779,20 @@ export function App() {
               )}
               {selectedUnit.owner === view.mySeatId && (
                 <div className="ctx-actions">
+                  {!selectedUnit.civilian && unitAttackTargets.length > 0 && (
+                    <button
+                      className={`btn btn-xs danger ${attackMode ? 'pulsing' : ''}`}
+                      title="Выбрать цель на карте (Q) или атаковать через ПКМ"
+                      onClick={() => {
+                        sfx.click();
+                        setAttackMode((m) => !m);
+                      }}
+                    >
+                      <Icon name={attackMode ? 'close' : 'war'} size={12} />
+                      {attackMode ? 'Отмена' : `Атаковать (${unitAttackTargets.length})`}
+                      {!attackMode && <span className="kbd">Q</span>}
+                    </button>
+                  )}
                   {selectedUnit.type === 'settler' && (
                     <button
                       className="btn btn-xs primary"
@@ -1978,41 +2205,80 @@ export function App() {
               </div>
             );
           })() : view.self.freeUnitsCount > 0 ? (
-            <button className="hud-panel free-unit-pill" onClick={cycleFreeUnit}>
+            <button className="hud-panel free-unit-pill" onClick={() => cycleFreeUnit()}>
               <Icon name="next" size={14} style={{ color: 'var(--gold-bright)' }} />
               <span>Свободных отрядов: <strong className="tabular">{view.self.freeUnitsCount}</strong></span>
             </button>
           ) : null}
 
-          {forecast && (
-            <div className="hud-panel hud-forecast-card">
-              <div className="ctx-sub">
-                {forecast.terrainLabel}
-                {forecast.terrainBonusPct > 0 ? ` +${forecast.terrainBonusPct}%` : ''}
-                {forecast.riverPenalty ? ' · Река +20%' : ''}
-                {forecast.garrisonBonus ? ' · Гарнизон +20%' : ''}
-              </div>
-              {(forecast.flankingBonusPct > 0 || forecast.fortifyBonusPct > 0 || forecast.attackerPromoPct > 0 || forecast.defenderPromoPct > 0) && (
-                <div className="ctx-sub" style={{ fontSize: 11, color: 'var(--gold-bright)' }}>
-                  {[
-                    forecast.flankingBonusPct > 0 ? `Фланг +${forecast.flankingBonusPct}%` : '',
-                    forecast.attackerPromoPct > 0 ? `Ат. повыш. +${forecast.attackerPromoPct}%` : '',
-                    forecast.fortifyBonusPct > 0 ? `Укрепл. +${forecast.fortifyBonusPct}%` : '',
-                    forecast.defenderPromoPct > 0 ? `Защ. повыш. +${forecast.defenderPromoPct}%` : '',
-                  ].filter(Boolean).join(' · ')}
+          {forecast && (() => {
+            const defCurHp = forecast.defenderHpAfter + forecast.attackerDamage;
+            const defMaxHp = forecast.targetKind === 'city' ? Math.max(100, defCurHp) : 100;
+            const defRemPct = Math.max(0, Math.min(100, (forecast.defenderHpAfter / defMaxHp) * 100));
+            const defLossPct = Math.max(0, Math.min(100 - defRemPct, (forecast.attackerDamage / defMaxHp) * 100));
+            const attRemPct = Math.max(0, Math.min(100, forecast.attackerHpAfter));
+            const attLossPct = Math.max(0, Math.min(100 - attRemPct, forecast.defenderDamage));
+            const outcome =
+              forecast.defenderHpAfter <= 0 && forecast.attackerHpAfter > 0
+                ? { cls: 'lethal', label: 'Уничтожит' }
+                : forecast.attackerHpAfter <= 0
+                  ? { cls: 'risky', label: 'Погибнет!' }
+                  : forecast.ranged || forecast.attackerDamage > forecast.defenderDamage * 1.25
+                    ? { cls: 'favorable', label: 'Выгодно' }
+                    : forecast.defenderDamage > forecast.attackerDamage * 1.2
+                      ? { cls: 'risky', label: 'Опасно' }
+                      : { cls: 'favorable', label: 'Размен' };
+
+            return (
+              <div className="hud-panel hud-forecast-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <div className="ctx-sub" style={{ fontSize: 11 }}>
+                    {forecast.terrainLabel}
+                    {forecast.terrainBonusPct > 0 ? ` +${forecast.terrainBonusPct}%` : ''}
+                    {forecast.riverPenalty ? ' · Река +20%' : ''}
+                    {forecast.garrisonBonus ? ' · Гарнизон +20%' : ''}
+                  </div>
+                  <span className={`forecast-outcome ${outcome.cls}`}>{outcome.label}</span>
                 </div>
-              )}
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600 }}>
-                <span>{forecast.targetName}</span>
-                <span style={{ color: 'var(--danger-bright)' }} className="tabular">−{forecast.attackerDamage}</span>
+                {(forecast.flankingBonusPct > 0 || forecast.fortifyBonusPct > 0 || forecast.attackerPromoPct > 0 || forecast.defenderPromoPct > 0) && (
+                  <div className="ctx-sub" style={{ fontSize: 11, color: 'var(--gold-bright)' }}>
+                    {[
+                      forecast.flankingBonusPct > 0 ? `Фланг +${forecast.flankingBonusPct}%` : '',
+                      forecast.attackerPromoPct > 0 ? `Ат. повыш. +${forecast.attackerPromoPct}%` : '',
+                      forecast.fortifyBonusPct > 0 ? `Укрепл. +${forecast.fortifyBonusPct}%` : '',
+                      forecast.defenderPromoPct > 0 ? `Защ. повыш. +${forecast.defenderPromoPct}%` : '',
+                    ].filter(Boolean).join(' · ')}
+                  </div>
+                )}
+                <div className="forecast-hp-row">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, fontSize: 12 }}>
+                    <span>{forecast.targetName}</span>
+                    <span style={{ color: 'var(--danger-bright)' }} className="tabular">
+                      −{forecast.attackerDamage} <span className="ctx-sub">({forecast.defenderHpAfter} HP)</span>
+                    </span>
+                  </div>
+                  <div className="forecast-hp-track">
+                    <div className="forecast-hp-remain" style={{ width: `${defRemPct}%`, background: 'var(--ok)' }} />
+                    <div className="forecast-hp-loss" style={{ left: `${defRemPct}%`, width: `${defLossPct}%` }} />
+                  </div>
+                </div>
+                <div className="forecast-hp-row">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, fontSize: 12 }}>
+                    <span>{forecast.attackerName}</span>
+                    <span style={{ color: 'var(--gold-bright)' }} className="tabular">
+                      {forecast.defenderDamage > 0 ? `−${forecast.defenderDamage}` : '0'}{' '}
+                      <span className="ctx-sub">({forecast.attackerHpAfter} HP)</span>
+                    </span>
+                  </div>
+                  <div className="forecast-hp-track">
+                    <div className="forecast-hp-remain" style={{ width: `${attRemPct}%`, background: attRemPct > 35 ? 'var(--ok)' : 'var(--amber)' }} />
+                    <div className="forecast-hp-loss" style={{ left: `${attRemPct}%`, width: `${attLossPct}%` }} />
+                  </div>
+                </div>
+                {forecast.reason && <div style={{ color: 'var(--danger-bright)', fontSize: 11, fontWeight: 600 }}>{forecast.reason}</div>}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600 }}>
-                <span>{forecast.attackerName}</span>
-                <span style={{ color: 'var(--gold-bright)' }} className="tabular">−{forecast.defenderDamage}</span>
-              </div>
-              {forecast.reason && <div style={{ color: 'var(--danger-bright)', fontSize: 11 }}>{forecast.reason}</div>}
-            </div>
-          )}
+            );
+          })()}
         </div>
 
         {/* BOTTOM-RIGHT: Hover Tooltip + Smart Action + Turn, Year, Timer, Ready & Minimap */}
@@ -2098,7 +2364,7 @@ export function App() {
                 <Icon name="culture" size={14} /> Выбрать черту
               </button>
             ) : view.self.freeUnitsCount > 0 ? (
-              <button className="hud-panel smart-action-btn" onClick={cycleFreeUnit}>
+              <button className="hud-panel smart-action-btn" onClick={() => cycleFreeUnit()}>
                 <Icon name="next" size={14} /> Свободный отряд ({view.self.freeUnitsCount})
               </button>
             ) : null
@@ -2141,7 +2407,7 @@ export function App() {
                 camera={camera}
                 viewportW={viewportSize.w}
                 viewportH={viewportSize.h}
-                onJump={(x, y) => setCamera((c) => ({ ...c, x, y }))}
+                onJump={(x, y) => panToWorld(x, y, 220)}
               />
               <div className="br-map-tools">
                 <button className="br-tool-btn" title="Приблизить" aria-label="Приблизить" onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(2.1, c.zoom * 1.2) }))}>

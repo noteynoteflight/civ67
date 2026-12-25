@@ -81,6 +81,7 @@ export function previewCombatForecast(
   attacker: UnitView,
   targetKind: 'unit' | 'city',
   targetId: string,
+  elapsedMs = 0,
 ): CombatForecast | null {
   const attSeat = view.seats.find((s) => s.id === attacker.owner);
   if (!attSeat) return null;
@@ -168,6 +169,7 @@ export function previewCombatForecast(
   const attackerDamage = Math.max(8, Math.min(65, roundHalfUp((30 * attStr) / Math.max(1, defStr))));
   const defenderDamage = isRanged ? 0 : Math.max(5, Math.min(50, roundHalfUp((20 * defStr) / Math.max(1, attStr))));
 
+  const liveCooldownMs = Math.max(0, attacker.cooldownLeftMs - Math.max(0, elapsedMs));
   const tSeat = view.seats.find((s) => s.id === targetOwner);
   let canAttack = true;
   let reason: string | undefined;
@@ -186,9 +188,9 @@ export function previewCombatForecast(
   } else if (attacker.lastAttackTurn === view.turn) {
     canAttack = false;
     reason = 'Уже атаковал';
-  } else if (attacker.cooldownLeftMs > 0) {
+  } else if (liveCooldownMs > 0) {
     canAttack = false;
-    reason = `Пауза ${(attacker.cooldownLeftMs / 1000).toFixed(1)} с`;
+    reason = `Пауза ${(liveCooldownMs / 1000).toFixed(1)} с`;
   }
 
   const tt = tileMap.get(tileKey(tq, tr));
@@ -216,7 +218,7 @@ export function previewCombatForecast(
     ranged: isRanged,
     siegeBonus: isRanged && attStats.siege && targetKind === 'city',
     canAttack,
-    cooldownLeftMs: attacker.cooldownLeftMs,
+    cooldownLeftMs: liveCooldownMs,
     ...(reason ? { reason } : {}),
   };
 }
@@ -379,6 +381,44 @@ export function getCityEnemiesInRange(view: PlayerView, city: Pick<CityDetailVie
     if (seatMap.get(u.owner)?.relation !== 'war') return false;
     return hexDist([city.q, city.r], [u.q, u.r]) <= 2;
   });
+}
+
+export interface AttackTargetRef {
+  kind: 'unit' | 'city';
+  id: string;
+  q: number;
+  r: number;
+  revision: number;
+  owner: string;
+}
+
+export function getUnitAttackTargets(view: PlayerView, unit: UnitView, elapsedMs = 0): AttackTargetRef[] {
+  if (unit.owner !== view.mySeatId || unit.civilian || unit.moves < 0.5 || unit.lastAttackTurn === view.turn) {
+    return [];
+  }
+  const liveCooldownMs = Math.max(0, unit.cooldownLeftMs - Math.max(0, elapsedMs));
+  if (liveCooldownMs > 0) return [];
+  const seatMap = new Map(view.seats.map((s) => [s.id, s]));
+  const maxRange = Math.max(1, unit.range);
+  const targets: AttackTargetRef[] = [];
+  const coveredCoords = new Set<string>();
+
+  for (const eu of view.units) {
+    if (eu.owner === view.mySeatId) continue;
+    if (seatMap.get(eu.owner)?.relation !== 'war') continue;
+    if (hexDist([unit.q, unit.r], [eu.q, eu.r]) <= maxRange) {
+      targets.push({ kind: 'unit', id: eu.id, q: eu.q, r: eu.r, revision: eu.revision, owner: eu.owner });
+      coveredCoords.add(tileKey(eu.q, eu.r));
+    }
+  }
+  for (const tile of view.tiles) {
+    if (!tile.city || tile.city.owner === view.mySeatId) continue;
+    if (seatMap.get(tile.city.owner)?.relation !== 'war') continue;
+    if (hexDist([unit.q, unit.r], [tile.q, tile.r]) <= maxRange && !coveredCoords.has(tileKey(tile.q, tile.r))) {
+      targets.push({ kind: 'city', id: tile.city.id, q: tile.q, r: tile.r, revision: 0, owner: tile.city.owner });
+    }
+  }
+  return targets;
 }
 
 export function previewCityShotDamage(

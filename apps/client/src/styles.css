@@ -1,37 +1,37 @@
 :root {
-  --bg-void: #0c1419;
-  --panel-bg: linear-gradient(180deg, rgba(25, 36, 44, 0.96) 0%, rgba(14, 22, 27, 0.97) 100%);
-  --panel-bg-solid: #111b21;
-  --panel-bg-elev: #1a2831;
-  --panel-bg-hover: #243642;
-  --panel-bg-active: #2b404e;
+  --bg-void: #090e12;
+  --panel-bg: linear-gradient(180deg, rgba(19, 28, 34, 0.96) 0%, rgba(12, 18, 22, 0.97) 100%);
+  --panel-bg-solid: #0f171c;
+  --panel-bg-elev: #162229;
+  --panel-bg-hover: #1e2d36;
+  --panel-bg-active: #243640;
 
-  --gold-border: #a88342;
-  --gold-bright: #ebd08c;
-  --gold-deep: #7a5a22;
-  --brass: #c9a255;
-  --brass-line: rgba(208, 172, 98, 0.3);
-  --brass-line-strong: rgba(235, 208, 140, 0.56);
+  --gold-border: #8a6e3b;
+  --gold-bright: #d4ba7c;
+  --gold-deep: #624a20;
+  --brass: #a88a4d;
+  --brass-line: rgba(182, 152, 92, 0.24);
+  --brass-line-strong: rgba(212, 186, 124, 0.44);
 
-  --text-main: #f5eedc;
-  --text-muted: #c2b69e;
-  --text-faint: #928770;
+  --text-main: #e4dcc8;
+  --text-muted: #a69d8b;
+  --text-faint: #787061;
 
-  --ok: #61b570;
-  --ok-bright: #95e0a2;
-  --ok-bg: #235935;
-  --science: #5ca6c7;
-  --science-bright: #9ad4ee;
-  --culture: #ae87d4;
-  --culture-bright: #cfb4ea;
-  --danger: #cf5950;
-  --danger-bright: #f2968f;
-  --danger-bg: #7a2620;
-  --amber: #e0a748;
+  --ok: #4e965b;
+  --ok-bright: #80c78d;
+  --ok-bg: #1c4429;
+  --science: #4e8fae;
+  --science-bright: #84bfd9;
+  --culture: #9370b8;
+  --culture-bright: #b89bd6;
+  --danger: #b54d45;
+  --danger-bright: #e0837b;
+  --danger-bg: #5e1f1a;
+  --amber: #c7943e;
 
-  --shadow-panel: 0 10px 28px rgba(0, 0, 0, 0.58), 0 2px 6px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 246, 222, 0.16);
-  --shadow-btn: 0 2px 5px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 245, 218, 0.2), inset 0 -1px 0 rgba(0, 0, 0, 0.45);
-  --shadow-btn-hover: 0 4px 10px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 248, 228, 0.32), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+  --shadow-panel: 0 10px 28px rgba(0, 0, 0, 0.62), 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(235, 222, 192, 0.09);
+  --shadow-btn: 0 2px 5px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(235, 222, 192, 0.1), inset 0 -1px 0 rgba(0, 0, 0, 0.45);
+  --shadow-btn-hover: 0 4px 10px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(235, 222, 192, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
 
   --font-display: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
   --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
@@ -57,7 +57,7 @@ html, body, #root {
 }
 
 ::selection {
-  background: rgba(208, 172, 98, 0.38);
+  background: rgba(182, 152, 92, 0.32);
   color: var(--text-main);
 }
 
@@ -72,16 +72,16 @@ html, body, #root {
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(9, 15, 19, 0.72);
+  background: rgba(8, 13, 16, 0.78);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb {
-  background: linear-gradient(180deg, #b89248, #7e5f27);
-  border: 1px solid rgba(12, 20, 25, 0.8);
+  background: linear-gradient(180deg, #8b6f39, #5f4920);
+  border: 1px solid rgba(10, 16, 20, 0.85);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: linear-gradient(180deg, #dcba6e, #9c7631);
+  background: linear-gradient(180deg, #a88849, #775c28);
 }
 
 button, input, select, textarea {
@@ -100,9 +100,9 @@ input[type='checkbox'] {
   width: 15px;
   height: 15px;
   border-radius: 3px;
-  border: 1.5px solid #9d8048;
-  background: linear-gradient(180deg, #10191f, #1a2730);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.55);
+  border: 1.5px solid #7d663c;
+  background: linear-gradient(180deg, #0d1419, #152028);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
   display: inline-grid;
   place-content: center;
   cursor: pointer;
@@ -113,16 +113,16 @@ input[type='checkbox']::after {
   content: '';
   width: 8px;
   height: 5px;
-  border-left: 2px solid #17120a;
-  border-bottom: 2px solid #17120a;
+  border-left: 2px solid #0e1316;
+  border-bottom: 2px solid #0e1316;
   transform: rotate(-45deg) scale(0);
   margin-top: -1px;
   transition: transform 110ms ease-out;
 }
 input[type='checkbox']:checked {
-  background: linear-gradient(180deg, #e5c470, #b88f39);
-  border-color: #f3dfa2;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 250, 232, 0.4);
+  background: linear-gradient(180deg, #c2a055, #8f7131);
+  border-color: #d9be7f;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 245, 214, 0.25);
 }
 input[type='checkbox']:checked::after {
   transform: rotate(-45deg) scale(1);
@@ -144,10 +144,10 @@ input[type='checkbox']:checked::after {
   padding: 2px 4px;
   margin-left: 3px;
   border-radius: 2px;
-  border: 1px solid rgba(235, 208, 140, 0.36);
-  background: linear-gradient(180deg, #18232b, #0c1317);
+  border: 1px solid rgba(212, 186, 124, 0.28);
+  background: linear-gradient(180deg, #141f26, #0a1014);
   color: var(--gold-bright);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.5);
   font-variant-numeric: tabular-nums;
 }
 
@@ -157,13 +157,13 @@ input[type='checkbox']:checked::after {
   inset: 0;
   pointer-events: none;
   z-index: 6;
-  box-shadow: inset 0 0 0 2px rgba(235, 208, 140, 0.44), inset 0 0 70px rgba(210, 160, 82, 0.16);
+  box-shadow: inset 0 0 0 2px rgba(212, 186, 124, 0.3), inset 0 0 60px rgba(185, 140, 68, 0.12);
 }
 
-/* Sculpted lacquered bronze panel surface (Civ VI / Anno inspired) */
+/* Sculpted matte dark slate & bronze panel surface */
 .hud-panel {
   background: var(--panel-bg);
-  border: 1px solid #96773d;
+  border: 1px solid #6e5932;
   border-radius: 6px;
   box-shadow: var(--shadow-panel);
   color: var(--text-main);
@@ -275,9 +275,9 @@ input[type='checkbox']:checked::after {
 }
 
 .golden-age-pill.active {
-  background: linear-gradient(180deg, #dfbc68, #a77f2f);
-  border: 1px solid #f7e6b2;
-  color: #1c1408;
+  background: linear-gradient(180deg, #523f1a, #362810);
+  border: 1px solid #c9ab65;
+  color: #f0dfb2;
   padding: 3px 8px;
 }
 
@@ -309,7 +309,7 @@ input[type='checkbox']:checked::after {
   min-width: 68px;
   height: 7px;
   background: #081014;
-  border: 1px solid rgba(154, 212, 238, 0.36);
+  border: 1px solid rgba(132, 191, 217, 0.32);
   border-radius: 99px;
   overflow: hidden;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.7);
@@ -317,7 +317,7 @@ input[type='checkbox']:checked::after {
 
 .research-progress > div {
   height: 100%;
-  background: linear-gradient(90deg, #4b8fb0, #8fd3ef);
+  background: linear-gradient(90deg, #3c7894, #70b3d1);
 }
 
 /* ==========================================================================
@@ -332,7 +332,7 @@ input[type='checkbox']:checked::after {
   gap: 4px;
   height: 40px;
   padding: 0 6px;
-  border-bottom: 2px solid #8a6c33;
+  border-bottom: 2px solid #6b5429;
   transform-origin: top right;
   transform: scale(var(--hud-scale));
 }
@@ -344,22 +344,22 @@ input[type='checkbox']:checked::after {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(180deg, rgba(44, 58, 68, 0.75), rgba(20, 30, 37, 0.85));
-  border: 1px solid rgba(186, 152, 86, 0.34);
+  background: linear-gradient(180deg, rgba(31, 44, 52, 0.85), rgba(16, 24, 30, 0.92));
+  border: 1px solid rgba(182, 152, 92, 0.26);
   border-radius: 4px;
-  color: #dfd3ba;
+  color: #cfc4ad;
   cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255, 246, 222, 0.14), 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 1px 0 rgba(235, 222, 192, 0.08), 0 1px 3px rgba(0, 0, 0, 0.4);
   transition: color 120ms ease, background 120ms ease, border-color 120ms ease, transform 100ms ease;
 }
 
 .hud-nav-btn:hover,
 .hud-nav-btn.active {
-  color: #1c1408;
-  background: linear-gradient(180deg, #e5c676, #b78d37);
-  border-color: #f6e4b0;
+  color: #f0dfb2;
+  background: linear-gradient(180deg, #4b3b1c, #2f2410);
+  border-color: #c9ab65;
   transform: translateY(-1px);
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 250, 232, 0.45);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(240, 223, 178, 0.22);
 }
 
 .hud-badge {
@@ -370,20 +370,20 @@ input[type='checkbox']:checked::after {
   height: 16px;
   padding: 0 4px;
   border-radius: 8px;
-  background: linear-gradient(180deg, #db5248, #9c2b23);
-  border: 1px solid #ffd4cf;
-  color: #fff;
+  background: linear-gradient(180deg, #a83c34, #7a241e);
+  border: 1px solid #e09992;
+  color: #f7eceb;
   font-size: 9.5px;
   font-weight: 800;
   line-height: 14px;
   text-align: center;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.55);
 }
 
 .hud-badge.brass {
-  background: linear-gradient(180deg, #e5c470, #b38934);
-  border-color: #fff1c9;
-  color: #171108;
+  background: linear-gradient(180deg, #9c7e3e, #6e5624);
+  border-color: #d9be7f;
+  color: #f6ebd0;
 }
 
 /* ==========================================================================
@@ -844,20 +844,20 @@ input[type='checkbox']:checked::after {
   font-size: 12.5px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #f4f9fc;
+  color: #dfedf5;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  border: 1px solid #76b8d6;
+  border: 1px solid #598ea8;
   border-radius: 5px;
-  background: linear-gradient(180deg, #2d5d73 0%, #1d3f50 55%, #142d3a 100%);
+  background: linear-gradient(180deg, #214454 0%, #16303d 55%, #0f222c 100%);
   box-shadow:
-    0 5px 14px rgba(0, 0, 0, 0.52),
-    0 0 0 1px rgba(10, 14, 18, 0.8),
-    inset 0 1px 0 rgba(190, 232, 250, 0.35),
-    inset 0 -2px 0 rgba(7, 20, 28, 0.65);
+    0 5px 14px rgba(0, 0, 0, 0.56),
+    0 0 0 1px rgba(8, 12, 16, 0.85),
+    inset 0 1px 0 rgba(160, 210, 232, 0.2),
+    inset 0 -2px 0 rgba(6, 16, 22, 0.7);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
   transition: transform 110ms ease, filter 120ms ease, box-shadow 120ms ease;
 }
@@ -865,11 +865,11 @@ input[type='checkbox']:checked::after {
 .smart-action-btn:hover {
   filter: brightness(1.1);
   transform: translateY(-1px);
-  border-color: #a6dcf5;
+  border-color: #7eb8d4;
   box-shadow:
-    0 7px 18px rgba(0, 0, 0, 0.58),
-    0 0 12px rgba(92, 166, 199, 0.32),
-    inset 0 1px 0 rgba(215, 242, 255, 0.45);
+    0 7px 18px rgba(0, 0, 0, 0.6),
+    0 0 10px rgba(78, 143, 174, 0.26),
+    inset 0 1px 0 rgba(180, 222, 240, 0.28);
 }
 
 .smart-action-btn:active {
@@ -877,24 +877,24 @@ input[type='checkbox']:checked::after {
 }
 
 .smart-action-btn.gold {
-  background: linear-gradient(180deg, #efd282 0%, #c89d42 54%, #9a7222 100%);
-  border-color: #fae8b6;
-  color: #1b1307;
-  text-shadow: 0 1px 0 rgba(255, 247, 214, 0.4);
+  background: linear-gradient(180deg, #4f3d1a 0%, #372a11 54%, #261d0b 100%);
+  border-color: #c7a65c;
+  color: #f0dfb2;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
   box-shadow:
-    0 5px 14px rgba(0, 0, 0, 0.52),
-    0 0 0 1px #5e4414,
-    inset 0 1px 0 rgba(255, 250, 230, 0.6),
-    inset 0 -2px 0 rgba(78, 54, 12, 0.55);
+    0 5px 14px rgba(0, 0, 0, 0.56),
+    0 0 0 1px #1d1507,
+    inset 0 1px 0 rgba(235, 208, 140, 0.24),
+    inset 0 -2px 0 rgba(20, 14, 4, 0.7);
 }
 
 .smart-action-btn.gold:hover {
-  filter: brightness(1.07);
-  border-color: #fff4cf;
+  filter: brightness(1.1);
+  border-color: #dec078;
   box-shadow:
-    0 7px 18px rgba(0, 0, 0, 0.58),
-    0 0 14px rgba(235, 200, 112, 0.38),
-    inset 0 1px 0 rgba(255, 252, 238, 0.72);
+    0 7px 18px rgba(0, 0, 0, 0.6),
+    0 0 10px rgba(199, 166, 92, 0.24),
+    inset 0 1px 0 rgba(242, 220, 162, 0.32);
 }
 
 .br-top {
@@ -928,56 +928,56 @@ input[type='checkbox']:checked::after {
   flex: 1;
   min-height: 44px;
   padding: 6px 14px;
-  border: 1.5px solid #82d490;
+  border: 1.5px solid #5ea36c;
   border-radius: 5px;
-  background: linear-gradient(180deg, #43915a 0%, #2b683e 48%, #1c4a2b 100%);
-  color: #f6fff7;
+  background: linear-gradient(180deg, #2d663e 0%, #1f4c2d 48%, #153620 100%);
+  color: #e6f3e8;
   font-family: var(--font-sans);
   font-weight: 800;
   font-size: 14px;
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
   cursor: pointer;
   box-shadow:
-    0 0 0 1px #7d622b,
-    0 5px 14px rgba(0, 0, 0, 0.58),
-    inset 0 1px 0 rgba(210, 255, 220, 0.48),
-    inset 0 -3px 0 rgba(10, 32, 18, 0.72);
+    0 0 0 1px #4f3f1d,
+    0 5px 14px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(168, 226, 178, 0.26),
+    inset 0 -3px 0 rgba(8, 26, 14, 0.75);
   transition: transform 110ms ease, filter 120ms ease, box-shadow 120ms ease;
 }
 
 .br-ready-btn:hover:not(:disabled) {
   filter: brightness(1.1);
-  border-color: #b4f2be;
+  border-color: #82c790;
   transform: translateY(-1px);
   box-shadow:
-    0 0 0 1px #c8a254,
-    0 7px 18px rgba(0, 0, 0, 0.62),
-    0 0 14px rgba(97, 181, 112, 0.36),
-    inset 0 1px 0 rgba(226, 255, 232, 0.58),
-    inset 0 -3px 0 rgba(10, 32, 18, 0.72);
+    0 0 0 1px #8c7036,
+    0 7px 18px rgba(0, 0, 0, 0.64),
+    0 0 12px rgba(78, 150, 91, 0.28),
+    inset 0 1px 0 rgba(190, 238, 198, 0.34),
+    inset 0 -3px 0 rgba(8, 26, 14, 0.75);
 }
 
 .br-ready-btn:active:not(:disabled) {
   transform: translateY(1px);
   box-shadow:
-    0 0 0 1px #8a6d33,
+    0 0 0 1px #6b5429,
     0 2px 6px rgba(0, 0, 0, 0.55),
-    inset 0 2px 4px rgba(0, 0, 0, 0.4);
+    inset 0 2px 4px rgba(0, 0, 0, 0.45);
 }
 
 .br-ready-btn.active {
-  background: linear-gradient(180deg, #efd384 0%, #c99d40 50%, #99701f 100%);
-  border-color: #fff0c4;
-  color: #1c1306;
-  text-shadow: 0 1px 0 rgba(255, 248, 220, 0.45);
+  background: linear-gradient(180deg, #57431c 0%, #3d2e13 50%, #2a1f0c 100%);
+  border-color: #d4ba7c;
+  color: #f3e4bc;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
   box-shadow:
-    0 0 0 1px #5c4212,
-    0 5px 14px rgba(0, 0, 0, 0.56),
-    0 0 14px rgba(235, 200, 110, 0.32),
-    inset 0 1px 0 rgba(255, 252, 236, 0.65),
-    inset 0 -3px 0 rgba(78, 52, 10, 0.62);
+    0 0 0 1px #291e0b,
+    0 5px 14px rgba(0, 0, 0, 0.6),
+    0 0 10px rgba(199, 166, 92, 0.22),
+    inset 0 1px 0 rgba(235, 208, 140, 0.28),
+    inset 0 -3px 0 rgba(22, 15, 4, 0.72);
 }
 
 .br-ready-btn:disabled {
@@ -996,10 +996,10 @@ input[type='checkbox']:checked::after {
   width: 194px;
   height: 106px;
   border-radius: 3px;
-  border: 2px solid #96773c;
+  border: 2px solid #755e32;
   box-shadow:
-    0 0 0 1px #0a1014,
-    inset 0 0 10px rgba(0, 0, 0, 0.55);
+    0 0 0 1px #080d10,
+    inset 0 0 10px rgba(0, 0, 0, 0.6);
   cursor: pointer;
   display: block;
 }
@@ -1015,24 +1015,24 @@ input[type='checkbox']:checked::after {
 .br-tool-btn {
   width: 30px;
   height: 24px;
-  background: linear-gradient(180deg, #2d3f4c 0%, #1b2831 60%, #131d24 100%);
-  border: 1px solid rgba(208, 172, 98, 0.48);
+  background: linear-gradient(180deg, #212f38 0%, #152027 60%, #0f171d 100%);
+  border: 1px solid rgba(182, 152, 92, 0.36);
   border-radius: 3px;
-  color: #dfd2b6;
+  color: #cfc4ad;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 246, 222, 0.18), inset 0 -1px 0 rgba(0, 0, 0, 0.45);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(235, 222, 192, 0.1), inset 0 -1px 0 rgba(0, 0, 0, 0.5);
   transition: transform 90ms ease, color 110ms ease, background 110ms ease, border-color 110ms ease;
 }
 
 .br-tool-btn:hover,
 .br-tool-btn.active {
-  color: #1b1307;
-  background: linear-gradient(180deg, #e7c978, #ba9038);
-  border-color: #f8e7b8;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 250, 232, 0.5);
+  color: #f0dfb2;
+  background: linear-gradient(180deg, #4b3b1c, #2f2410);
+  border-color: #c9ab65;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(240, 223, 178, 0.22);
 }
 
 .br-tool-btn:active {
@@ -1046,40 +1046,40 @@ input[type='checkbox']:checked::after {
   min-height: 32px;
   padding: 5px 13px;
   border-radius: 4px;
-  border: 1px solid rgba(214, 180, 108, 0.52);
-  background: linear-gradient(180deg, #2e414f 0%, #1e2c36 56%, #16222a 100%);
-  color: #f5eedc;
+  border: 1px solid rgba(182, 152, 92, 0.38);
+  background: linear-gradient(180deg, #22313b 0%, #162129 56%, #101920 100%);
+  color: var(--text-main);
   font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.015em;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   box-shadow:
-    0 2px 6px rgba(0, 0, 0, 0.48),
-    inset 0 1px 0 rgba(255, 247, 224, 0.22),
-    inset 0 -2px 0 rgba(0, 0, 0, 0.42);
+    0 2px 6px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(235, 222, 192, 0.12),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.48);
   transition: transform 100ms ease, filter 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .btn:hover:not(:disabled) {
-  background: linear-gradient(180deg, #3b5263 0%, #273945 56%, #1c2b35 100%);
+  background: linear-gradient(180deg, #2c3e4b 0%, #1d2c36 56%, #15212a 100%);
   border-color: var(--gold-bright);
   transform: translateY(-1px);
   box-shadow:
-    0 4px 10px rgba(0, 0, 0, 0.54),
-    inset 0 1px 0 rgba(255, 250, 234, 0.34),
-    inset 0 -2px 0 rgba(0, 0, 0, 0.38);
+    0 4px 10px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(235, 222, 192, 0.18),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.42);
 }
 
 .btn:active:not(:disabled) {
   transform: translateY(1px);
   box-shadow:
     0 1px 3px rgba(0, 0, 0, 0.5),
-    inset 0 2px 4px rgba(0, 0, 0, 0.4);
+    inset 0 2px 4px rgba(0, 0, 0, 0.45);
 }
 
 .btn:disabled {
@@ -1090,69 +1090,69 @@ input[type='checkbox']:checked::after {
 }
 
 .btn.primary {
-  background: linear-gradient(180deg, #3f8a56 0%, #29633b 52%, #1d4a2b 100%);
-  border-color: #7cd08c;
-  color: #f4fff6;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.62);
+  background: linear-gradient(180deg, #2d663e 0%, #1e4b2d 52%, #153620 100%);
+  border-color: #62ab72;
+  color: #e6f4e9;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
   box-shadow:
-    0 3px 8px rgba(0, 0, 0, 0.5),
-    0 0 0 1px rgba(14, 38, 22, 0.7),
-    inset 0 1px 0 rgba(205, 255, 215, 0.38),
-    inset 0 -2px 0 rgba(9, 30, 16, 0.65);
+    0 3px 8px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(10, 28, 16, 0.75),
+    inset 0 1px 0 rgba(168, 226, 178, 0.24),
+    inset 0 -2px 0 rgba(7, 22, 12, 0.7);
 }
 .btn.primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #4da367 0%, #327848 52%, #235934 100%);
-  border-color: #a9edba;
+  background: linear-gradient(180deg, #367a4b 0%, #255c37 52%, #1b4428 100%);
+  border-color: #84cc94;
   box-shadow:
-    0 4px 12px rgba(0, 0, 0, 0.55),
-    0 0 10px rgba(97, 181, 112, 0.3),
-    inset 0 1px 0 rgba(220, 255, 228, 0.48),
-    inset 0 -2px 0 rgba(9, 30, 16, 0.6);
+    0 4px 12px rgba(0, 0, 0, 0.58),
+    0 0 10px rgba(78, 150, 91, 0.24),
+    inset 0 1px 0 rgba(190, 238, 198, 0.32),
+    inset 0 -2px 0 rgba(7, 22, 12, 0.65);
 }
 
 .btn.danger {
-  background: linear-gradient(180deg, #bf473e 0%, #8f2c25 52%, #681e18 100%);
-  border-color: #ea8880;
-  color: #fff4f2;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.62);
+  background: linear-gradient(180deg, #8c342d 0%, #66221d 52%, #4a1714 100%);
+  border-color: #cf726a;
+  color: #f7e4e2;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
   box-shadow:
-    0 3px 8px rgba(0, 0, 0, 0.5),
-    0 0 0 1px rgba(48, 12, 10, 0.7),
-    inset 0 1px 0 rgba(255, 214, 210, 0.36),
-    inset 0 -2px 0 rgba(42, 10, 8, 0.68);
+    0 3px 8px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(36, 10, 8, 0.75),
+    inset 0 1px 0 rgba(236, 168, 162, 0.22),
+    inset 0 -2px 0 rgba(30, 8, 6, 0.72);
 }
 .btn.danger:hover:not(:disabled) {
-  background: linear-gradient(180deg, #d4554b 0%, #a5342b 52%, #7a241d 100%);
-  border-color: #ffc2bc;
+  background: linear-gradient(180deg, #a13d35 0%, #782822 52%, #591c18 100%);
+  border-color: #e8968f;
 }
 
 .btn.gold {
-  background: linear-gradient(180deg, #f0d484 0%, #c99e42 54%, #9c7422 100%);
-  border-color: #faebb8;
-  color: #1b1307;
+  background: linear-gradient(180deg, #57431b 0%, #3d2f13 54%, #2b200c 100%);
+  border-color: #c9a85d;
+  color: #f2e2b6;
   font-weight: 700;
-  text-shadow: 0 1px 0 rgba(255, 248, 220, 0.42);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
   box-shadow:
-    0 3px 8px rgba(0, 0, 0, 0.52),
-    0 0 0 1px #5c4212,
-    inset 0 1px 0 rgba(255, 252, 236, 0.62),
-    inset 0 -2px 0 rgba(78, 52, 10, 0.58);
+    0 3px 8px rgba(0, 0, 0, 0.54),
+    0 0 0 1px #1d1507,
+    inset 0 1px 0 rgba(235, 208, 140, 0.26),
+    inset 0 -2px 0 rgba(18, 12, 4, 0.72);
 }
 .btn.gold:hover:not(:disabled) {
-  background: linear-gradient(180deg, #fae29b 0%, #d9ae52 54%, #ad822a 100%);
-  border-color: #fff6d4;
+  background: linear-gradient(180deg, #695121 0%, #4b3917 54%, #36280f 100%);
+  border-color: #e0c37b;
   box-shadow:
-    0 5px 12px rgba(0, 0, 0, 0.56),
-    0 0 12px rgba(235, 200, 110, 0.35),
-    inset 0 1px 0 rgba(255, 253, 240, 0.72),
-    inset 0 -2px 0 rgba(78, 52, 10, 0.52);
+    0 5px 12px rgba(0, 0, 0, 0.58),
+    0 0 10px rgba(201, 168, 93, 0.24),
+    inset 0 1px 0 rgba(242, 222, 166, 0.34),
+    inset 0 -2px 0 rgba(18, 12, 4, 0.65);
 }
 .btn.gold:disabled {
-  background: linear-gradient(180deg, #5e5034 0%, #443924 100%);
-  border-color: rgba(186, 152, 86, 0.35);
-  color: #cfc3a6;
+  background: linear-gradient(180deg, #332c1d 0%, #241f15 100%);
+  border-color: rgba(168, 138, 77, 0.28);
+  color: #9e937c;
   text-shadow: none;
-  opacity: 0.68;
+  opacity: 0.62;
 }
 
 .btn-xs {
@@ -1860,7 +1860,7 @@ table.data-table th {
 }
 
 /* ============================================================================
- * Warm Illuminated Parchment Atlas (Entry & Custom Lobby — zero dark AI slop)
+ * Dark Obsidian & Antique Brass Atlas (Entry & Custom Lobby — zero eye glare)
  * ========================================================================== */
 .atlas-page {
   min-height: 100vh;
@@ -1872,10 +1872,10 @@ table.data-table th {
   position: relative;
   overflow-x: hidden;
   background:
-    radial-gradient(ellipse at 25% 18%, rgba(255, 249, 232, 0.72), transparent 58%),
-    radial-gradient(ellipse at 82% 85%, rgba(168, 138, 92, 0.24), transparent 52%),
-    linear-gradient(155deg, #f3e9d2 0%, #e7d9b8 55%, #d9c79e 100%);
-  color: #1f1913;
+    radial-gradient(ellipse at 22% 18%, rgba(44, 68, 78, 0.28), transparent 56%),
+    radial-gradient(ellipse at 82% 85%, rgba(68, 54, 30, 0.22), transparent 52%),
+    linear-gradient(155deg, #0b1115 0%, #0f171d 55%, #090e12 100%);
+  color: var(--text-main);
   font-family: var(--font-sans);
 }
 
@@ -1885,8 +1885,8 @@ table.data-table th {
   inset: 0;
   pointer-events: none;
   background-image:
-    linear-gradient(to right, rgba(92, 72, 44, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(92, 72, 44, 0.06) 1px, transparent 1px);
+    linear-gradient(to right, rgba(182, 152, 92, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(182, 152, 92, 0.045) 1px, transparent 1px);
   background-size: 64px 64px;
 }
 
@@ -1896,8 +1896,8 @@ table.data-table th {
   bottom: -64px;
   width: 360px;
   height: 360px;
-  color: #6b5432;
-  opacity: 0.14;
+  color: #b89858;
+  opacity: 0.07;
   pointer-events: none;
 }
 
@@ -1908,9 +1908,11 @@ table.data-table th {
   max-width: 1180px;
   display: grid;
   grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.94fr);
-  background: #f8f1df;
-  border: 1.5px solid #9f865c;
-  box-shadow: 0 22px 58px rgba(42, 30, 16, 0.28), 0 3px 10px rgba(42, 30, 16, 0.14);
+  background: linear-gradient(180deg, #131d24 0%, #0f171c 100%);
+  border: 1.5px solid #6e5932;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 4px 14px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(235, 222, 192, 0.08);
 }
 
 .atlas-folio {
@@ -1922,12 +1924,12 @@ table.data-table th {
 }
 
 .atlas-folio-map {
-  background: #f1e6cc;
-  border-left: 1px solid #c3ad85;
+  background: linear-gradient(180deg, #101920 0%, #0c1318 100%);
+  border-left: 1px solid rgba(182, 152, 92, 0.24);
 }
 
 .atlas-masthead {
-  border-bottom: 1.5px solid #a99166;
+  border-bottom: 1.5px solid rgba(182, 152, 92, 0.34);
   padding-bottom: 10px;
 }
 
@@ -1946,13 +1948,14 @@ table.data-table th {
   font-weight: 700;
   line-height: 0.98;
   letter-spacing: 0.08em;
-  color: #1c150e;
+  color: var(--gold-bright);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
 }
 
 .atlas-edition {
   font-size: 12px;
   font-weight: 600;
-  color: #6b583e;
+  color: var(--text-muted);
   letter-spacing: 0.02em;
 }
 
@@ -1960,7 +1963,7 @@ table.data-table th {
   margin: 6px 0 0;
   font-size: 13px;
   line-height: 1.4;
-  color: #4f412f;
+  color: var(--text-muted);
 }
 
 .atlas-row-inline {
@@ -1980,7 +1983,7 @@ table.data-table th {
 .atlas-field > span {
   font-size: 11.5px;
   font-weight: 600;
-  color: #5b4a34;
+  color: var(--text-muted);
 }
 
 .atlas-section-head {
@@ -1989,25 +1992,25 @@ table.data-table th {
   justify-content: space-between;
   gap: 8px;
   padding-bottom: 4px;
-  border-bottom: 1px solid #c8b48e;
+  border-bottom: 1px solid var(--brass-line);
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.02em;
-  color: #3d3122;
+  letter-spacing: 0.03em;
+  color: var(--gold-bright);
 }
 
 .atlas-input,
 .atlas-select {
-  background: linear-gradient(180deg, #fffdf8 0%, #f6eedc 100%);
-  border: 1.5px solid #a98f64;
-  color: #1f1913;
+  background: linear-gradient(180deg, #0a1014 0%, #121c23 100%);
+  border: 1.5px solid rgba(182, 152, 92, 0.36);
+  color: var(--text-main);
   border-radius: 4px;
   padding: 6px 10px;
   font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 500;
   outline: none;
-  box-shadow: inset 0 1px 3px rgba(64, 46, 20, 0.14), 0 1px 0 rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(235, 222, 192, 0.06);
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
@@ -2016,22 +2019,27 @@ table.data-table th {
   -webkit-appearance: none;
   padding-right: 28px;
   background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235a4326' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E"),
-    linear-gradient(180deg, #fffdf8 0%, #f2e7ce 100%);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23d4ba7c' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #0c1419 0%, #15212a 100%);
   background-repeat: no-repeat, no-repeat;
   background-position: right 8px center, 0 0;
   background-size: 13px 13px, 100% 100%;
   cursor: pointer;
 }
 
+.atlas-select option {
+  background: #121c23;
+  color: #e4dcc8;
+}
+
 .atlas-select:hover {
-  border-color: #84693e;
+  border-color: var(--brass);
 }
 
 .atlas-input:focus,
 .atlas-select:focus {
-  border-color: #8f2c22;
-  box-shadow: inset 0 1px 3px rgba(64, 46, 20, 0.12), 0 0 0 2px rgba(143, 44, 34, 0.18);
+  border-color: var(--gold-bright);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(212, 186, 124, 0.2);
 }
 
 .atlas-seed-input {
@@ -2055,42 +2063,42 @@ table.data-table th {
 }
 
 .atlas-pill {
-  background: linear-gradient(180deg, #fffcf3 0%, #f0e4c8 100%);
-  border: 1.5px solid #ad956b;
-  color: #322518;
+  background: linear-gradient(180deg, #1b2831 0%, #131d24 100%);
+  border: 1.5px solid rgba(182, 152, 92, 0.3);
+  color: var(--text-main);
   border-radius: 4px;
   padding: 6px 9px;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   box-shadow:
-    0 2px 4px rgba(52, 36, 16, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    inset 0 -2px 0 rgba(132, 106, 64, 0.25);
+    0 2px 4px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(235, 222, 192, 0.08),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.45);
   transition: background 120ms, color 120ms, border-color 120ms, transform 100ms, box-shadow 120ms;
 }
 
 .atlas-pill:hover {
-  background: linear-gradient(180deg, #fff8e6 0%, #e7d5af 100%);
-  border-color: #7c6440;
+  background: linear-gradient(180deg, #253642 0%, #1a2730 100%);
+  border-color: var(--brass);
   transform: translateY(-1px);
 }
 
 .atlas-pill:active {
   transform: translateY(1px);
-  box-shadow: inset 0 2px 3px rgba(58, 40, 16, 0.2);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.45);
 }
 
 .atlas-pill.active {
-  background: linear-gradient(180deg, #2b687a 0%, #1c4b59 55%, #143742 100%);
-  border-color: #102b33;
-  color: #fbf5e8;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  background: linear-gradient(180deg, #254f5f 0%, #183744 55%, #112832 100%);
+  border-color: #74b0c6;
+  color: #e6f3f8;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
   box-shadow:
-    0 2px 6px rgba(18, 44, 54, 0.34),
-    0 0 0 1px rgba(208, 172, 98, 0.55),
-    inset 0 1px 0 rgba(185, 232, 246, 0.3),
-    inset 0 -2px 0 rgba(8, 22, 28, 0.55);
+    0 2px 6px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(182, 152, 92, 0.36),
+    inset 0 1px 0 rgba(165, 218, 236, 0.22),
+    inset 0 -2px 0 rgba(6, 18, 24, 0.65);
 }
 
 .atlas-link-btn {
@@ -2100,7 +2108,7 @@ table.data-table th {
   background: none;
   border: none;
   padding: 2px 0;
-  color: #8f2c22;
+  color: var(--gold-bright);
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
@@ -2108,7 +2116,7 @@ table.data-table th {
   text-underline-offset: 3px;
 }
 .atlas-link-btn:hover {
-  color: #b43629;
+  color: #ebd59e;
 }
 
 .atlas-icon-btn {
@@ -2117,21 +2125,21 @@ table.data-table th {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(180deg, #fffcf3 0%, #eee0c1 100%);
-  border: 1.5px solid #a89066;
-  color: #362a1d;
+  background: linear-gradient(180deg, #1d2b35 0%, #131e25 100%);
+  border: 1.5px solid rgba(182, 152, 92, 0.36);
+  color: var(--gold-bright);
   border-radius: 4px;
   cursor: pointer;
   box-shadow:
-    0 1px 3px rgba(48, 34, 14, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    inset 0 -1px 0 rgba(132, 106, 64, 0.25);
+    0 1px 3px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(235, 222, 192, 0.1),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45);
   transition: transform 100ms, background 120ms, border-color 120ms;
 }
 
 .atlas-icon-btn:hover {
-  background: linear-gradient(180deg, #fff8e6 0%, #e4d1a8 100%);
-  border-color: #7c6239;
+  background: linear-gradient(180deg, #283a47 0%, #1b2831 100%);
+  border-color: var(--gold-bright);
   transform: translateY(-1px);
 }
 
@@ -2149,28 +2157,28 @@ table.data-table th {
   display: flex;
   align-items: center;
   gap: 7px;
-  background: linear-gradient(180deg, #fffdf8 0%, #f3e8ce 100%);
-  border: 1.5px solid #beaa82;
+  background: linear-gradient(180deg, #19252d 0%, #121b22 100%);
+  border: 1.5px solid rgba(182, 152, 92, 0.24);
   border-radius: 4px;
   padding: 6px 8px;
   cursor: pointer;
   text-align: left;
-  color: #211a13;
+  color: var(--text-main);
   box-shadow:
-    0 1px 3px rgba(48, 32, 12, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.88),
-    inset 0 -2px 0 rgba(140, 114, 70, 0.22);
+    0 1px 3px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(235, 222, 192, 0.06),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.42);
   transition: border-color 120ms, background 120ms, transform 100ms, box-shadow 120ms;
 }
 
 .atlas-nation-btn:hover:not(:disabled) {
-  background: linear-gradient(180deg, #fff9ea 0%, #e9d7b1 100%);
-  border-color: #8f744c;
+  background: linear-gradient(180deg, #22323d 0%, #18242d 100%);
+  border-color: var(--brass);
   transform: translateY(-1px);
   box-shadow:
-    0 3px 6px rgba(48, 32, 12, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    inset 0 -2px 0 rgba(140, 114, 70, 0.22);
+    0 3px 8px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(235, 222, 192, 0.12),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.4);
 }
 
 .atlas-nation-btn:active:not(:disabled) {
@@ -2178,16 +2186,16 @@ table.data-table th {
 }
 
 .atlas-nation-btn.selected {
-  background: linear-gradient(180deg, #f7e6bd 0%, #e6cb91 100%);
-  border-color: #8f2c22;
+  background: linear-gradient(180deg, #322c1d 0%, #212018 100%);
+  border-color: var(--gold-bright);
   box-shadow:
-    0 2px 6px rgba(108, 34, 24, 0.22),
-    inset 0 0 0 1px rgba(143, 44, 34, 0.65),
-    inset 0 1px 0 rgba(255, 249, 232, 0.72);
+    0 2px 8px rgba(0, 0, 0, 0.52),
+    inset 0 0 0 1px rgba(212, 186, 124, 0.45),
+    inset 0 1px 0 rgba(242, 220, 162, 0.18);
 }
 
 .atlas-nation-btn:disabled {
-  opacity: 0.42;
+  opacity: 0.38;
   cursor: not-allowed;
   box-shadow: none;
 }
@@ -2196,12 +2204,12 @@ table.data-table th {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 1.5px solid #f5ebd6;
+  border: 1.5px solid rgba(235, 222, 192, 0.72);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 2px 4px rgba(24, 16, 8, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .atlas-seal.sm {
@@ -2224,22 +2232,22 @@ table.data-table th {
   align-items: center;
   gap: 12px;
   padding: 10px 13px;
-  background: linear-gradient(180deg, #f4e8ce 0%, #e8d8b5 100%);
-  border: 1.5px solid #b09668;
+  background: linear-gradient(180deg, #17232b 0%, #111a20 100%);
+  border: 1.5px solid rgba(182, 152, 92, 0.34);
   border-radius: 4px;
-  box-shadow: inset 0 1px 0 rgba(255, 252, 240, 0.72), 0 2px 5px rgba(52, 36, 16, 0.12);
+  box-shadow: inset 0 1px 0 rgba(235, 222, 192, 0.07), 0 2px 6px rgba(0, 0, 0, 0.4);
 }
 
 .atlas-dossier-seal {
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  border: 2px solid #f8f0dc;
+  border: 2px solid rgba(235, 222, 192, 0.78);
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 3px 8px rgba(32, 20, 8, 0.32), inset 0 1px 1px rgba(255, 255, 255, 0.35);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.52), inset 0 1px 1px rgba(255, 255, 255, 0.22);
 }
 
 .atlas-dossier-title {
@@ -2252,19 +2260,19 @@ table.data-table th {
 .atlas-dossier-title strong {
   font-family: var(--font-display);
   font-size: 20px;
-  color: #1c150e;
+  color: var(--text-main);
 }
 
 .atlas-dossier-trait {
   font-size: 12px;
   font-weight: 700;
-  color: #8f2c22;
+  color: var(--gold-bright);
 }
 
 .atlas-dossier-desc {
   font-size: 12px;
   line-height: 1.35;
-  color: #3f3324;
+  color: var(--text-muted);
   margin-top: 2px;
 }
 
@@ -2275,9 +2283,9 @@ table.data-table th {
   height: 7px;
   margin-top: 6px;
   border-radius: 4px;
-  background: linear-gradient(180deg, #b89f72, #d4c09a);
-  border: 1px solid #8a7046;
-  box-shadow: inset 0 1px 2px rgba(42, 28, 12, 0.3);
+  background: linear-gradient(180deg, #0a1014, #17232b);
+  border: 1px solid rgba(182, 152, 92, 0.34);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
   cursor: pointer;
 }
 .atlas-range::-webkit-slider-thumb {
@@ -2286,18 +2294,18 @@ table.data-table th {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: radial-gradient(circle at 32% 30%, #f5d88e, #b88c34);
-  border: 2px solid #5a3f12;
-  box-shadow: 0 2px 4px rgba(40, 26, 10, 0.4);
+  background: radial-gradient(circle at 32% 30%, #d4ba7c, #8a6c2e);
+  border: 2px solid #2b210e;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.6);
   cursor: pointer;
 }
 .atlas-range::-moz-range-thumb {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: radial-gradient(circle at 32% 30%, #f5d88e, #b88c34);
-  border: 2px solid #5a3f12;
-  box-shadow: 0 2px 4px rgba(40, 26, 10, 0.4);
+  background: radial-gradient(circle at 32% 30%, #d4ba7c, #8a6c2e);
+  border: 2px solid #2b210e;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.6);
   cursor: pointer;
 }
 
@@ -2306,10 +2314,10 @@ table.data-table th {
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  background: linear-gradient(180deg, #fcf6e8 0%, #f2e6cb 100%);
-  border: 1.5px solid #bfa77b;
+  background: linear-gradient(180deg, #141f27 0%, #0f181e 100%);
+  border: 1.5px solid rgba(182, 152, 92, 0.28);
   border-radius: 4px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78), 0 1px 3px rgba(42, 28, 12, 0.1);
+  box-shadow: inset 0 1px 0 rgba(235, 222, 192, 0.06), 0 2px 6px rgba(0, 0, 0, 0.38);
 }
 
 .atlas-mods-row {
@@ -2324,7 +2332,7 @@ table.data-table th {
   gap: 8px 14px;
   font-size: 12px;
   font-weight: 600;
-  color: #362a1d;
+  color: var(--text-main);
 }
 
 .atlas-checks label {
@@ -2337,20 +2345,20 @@ table.data-table th {
 .atlas-checks input[type="checkbox"] {
   width: 16px;
   height: 16px;
-  border: 1.5px solid #8f744c;
-  background: linear-gradient(180deg, #fffdf8, #eee0c0);
-  box-shadow: inset 0 1px 2px rgba(56, 40, 16, 0.18);
+  border: 1.5px solid #7d663c;
+  background: linear-gradient(180deg, #0b1116, #152028);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
 }
 
 .atlas-checks input[type="checkbox"]::after {
-  border-left-color: #fff8eb;
-  border-bottom-color: #fff8eb;
+  border-left-color: #0e1316;
+  border-bottom-color: #0e1316;
 }
 
 .atlas-checks input[type="checkbox"]:checked {
-  background: linear-gradient(180deg, #b53d31 0%, #84251c 100%);
-  border-color: #5e1812;
-  box-shadow: 0 1px 3px rgba(92, 22, 16, 0.35), inset 0 1px 0 rgba(255, 210, 200, 0.35);
+  background: linear-gradient(180deg, #c2a055 0%, #8a6c2e 100%);
+  border-color: #d9be7f;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 245, 214, 0.24);
 }
 
 .atlas-cta-row {
@@ -2379,7 +2387,7 @@ table.data-table th {
 }
 
 .atlas-btn:hover:not(:disabled) {
-  filter: brightness(1.07);
+  filter: brightness(1.1);
   transform: translateY(-1px);
 }
 
@@ -2388,44 +2396,44 @@ table.data-table th {
 }
 
 .atlas-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.46;
   cursor: not-allowed;
   transform: none;
   box-shadow: none;
 }
 
 .atlas-btn.wax {
-  background: linear-gradient(180deg, #b93f34 0%, #8f2c22 52%, #6d1f17 100%);
-  color: #fdf6e9;
-  border-color: #5a1711;
-  text-shadow: 0 1px 2px rgba(48, 8, 6, 0.55);
+  background: linear-gradient(180deg, #8c342d 0%, #66221d 52%, #4a1714 100%);
+  color: #f5e6e2;
+  border-color: #c96e66;
+  text-shadow: 0 1px 2px rgba(24, 6, 4, 0.7);
   box-shadow:
-    0 3px 9px rgba(92, 22, 16, 0.38),
-    0 0 0 1px rgba(212, 174, 98, 0.5),
-    inset 0 1px 0 rgba(255, 214, 204, 0.42),
-    inset 0 -3px 0 rgba(64, 14, 10, 0.65);
+    0 3px 10px rgba(0, 0, 0, 0.54),
+    0 0 0 1px rgba(182, 152, 92, 0.26),
+    inset 0 1px 0 rgba(240, 178, 170, 0.24),
+    inset 0 -3px 0 rgba(34, 8, 6, 0.72);
 }
 
 .atlas-btn.maritime {
-  background: linear-gradient(180deg, #2d6c7e 0%, #1c4b59 52%, #133640 100%);
-  color: #f8f2e6;
-  border-color: #0e2830;
-  text-shadow: 0 1px 2px rgba(6, 20, 26, 0.55);
+  background: linear-gradient(180deg, #235060 0%, #173845 52%, #102832 100%);
+  color: #e6f2f6;
+  border-color: #629db2;
+  text-shadow: 0 1px 2px rgba(4, 14, 18, 0.7);
   box-shadow:
-    0 3px 9px rgba(18, 46, 56, 0.36),
-    0 0 0 1px rgba(212, 174, 98, 0.45),
-    inset 0 1px 0 rgba(190, 232, 246, 0.36),
-    inset 0 -3px 0 rgba(8, 24, 30, 0.65);
+    0 3px 10px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(182, 152, 92, 0.22),
+    inset 0 1px 0 rgba(170, 220, 236, 0.22),
+    inset 0 -3px 0 rgba(6, 18, 24, 0.72);
 }
 
 .atlas-btn.secondary {
-  background: linear-gradient(180deg, #fffdf7 0%, #ede0c2 100%);
-  color: #2b2016;
-  border-color: #9e855c;
+  background: linear-gradient(180deg, #21303a 0%, #162129 100%);
+  color: var(--text-main);
+  border-color: rgba(182, 152, 92, 0.38);
   box-shadow:
-    0 2px 5px rgba(46, 32, 14, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    inset 0 -2px 0 rgba(128, 102, 58, 0.28);
+    0 2px 5px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(235, 222, 192, 0.1),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.45);
 }
 
 .atlas-join-strip {
@@ -2434,14 +2442,14 @@ table.data-table th {
   gap: 8px;
   margin-top: auto;
   padding-top: 12px;
-  border-top: 1px solid #c8b48e;
+  border-top: 1px solid var(--brass-line);
   flex-wrap: wrap;
 }
 
 .atlas-join-label {
   font-size: 12px;
   font-weight: 700;
-  color: #56442f;
+  color: var(--text-muted);
 }
 
 .atlas-invite-bar {
@@ -2451,10 +2459,11 @@ table.data-table th {
   gap: 10px;
   flex-wrap: wrap;
   padding: 8px 10px;
-  background: #efe3c6;
-  border: 1.5px solid #b59d73;
+  background: #0d151b;
+  border: 1.5px solid rgba(182, 152, 92, 0.32);
   border-radius: 4px;
   font-size: 12.5px;
+  color: var(--text-main);
 }
 
 .atlas-table {
@@ -2467,35 +2476,99 @@ table.data-table th {
   text-align: left;
   font-size: 11px;
   font-weight: 700;
-  color: #635036;
-  border-bottom: 1.5px solid #b0986d;
+  color: var(--gold-bright);
+  border-bottom: 1.5px solid var(--brass-line-strong);
   padding: 5px 6px;
 }
 
 .atlas-table td {
   padding: 6px;
-  border-bottom: 1px solid #d7c7a6;
+  border-bottom: 1px solid rgba(182, 152, 92, 0.16);
 }
 
 .atlas-error {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #8f2c22;
+  color: var(--danger-bright);
   font-size: 12.5px;
   font-weight: 600;
 }
 
 .atlas-toast {
-  background: linear-gradient(180deg, #275e6e, #183f4b);
-  color: #f8f0e1;
+  background: linear-gradient(180deg, #1d4452, #122d37);
+  color: #e6f2f6;
   padding: 7px 12px;
   font-size: 12px;
   font-weight: 600;
   border-radius: 4px;
-  border: 1px solid #102a33;
+  border: 1px solid #598ea8;
   text-align: center;
-  box-shadow: 0 3px 8px rgba(18, 42, 52, 0.25);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* Enhanced Combat Forecast & Inline War Prompt */
+.forecast-outcome {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.forecast-outcome.lethal {
+  background: rgba(78, 150, 91, 0.24);
+  border: 1px solid #63ab72;
+  color: #9ae0a7;
+}
+.forecast-outcome.favorable {
+  background: rgba(182, 152, 92, 0.2);
+  border: 1px solid #b89858;
+  color: #e2ca8a;
+}
+.forecast-outcome.risky {
+  background: rgba(181, 77, 69, 0.24);
+  border: 1px solid #cf6b63;
+  color: #f09e97;
+}
+.forecast-hp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.forecast-hp-track {
+  position: relative;
+  height: 5px;
+  background: #080d10;
+  border-radius: 2px;
+  overflow: hidden;
+  border: 1px solid rgba(182, 152, 92, 0.22);
+}
+.forecast-hp-remain {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+}
+.forecast-hp-loss {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(224, 96, 86, 0.72);
+}
+.war-confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(110, 32, 26, 0.36);
+  border: 1px solid rgba(207, 114, 106, 0.6);
+  font-size: 11.5px;
 }
 
 /* ============================================================================
@@ -2712,7 +2785,7 @@ table.data-table th {
   }
   .atlas-folio-map {
     border-left: none;
-    border-top: 1px solid #c3ad85;
+    border-top: 1px solid var(--brass-line);
   }
   .city-workshop-layout {
     grid-template-columns: 1fr;
