@@ -16,7 +16,7 @@ import type {
   TileView,
   UnitView,
 } from '@veka/protocol';
-import { findCombatUnitAt, getCityStrength, getUnitMaxMoves } from '../combat/combat.js';
+import { computeCombatForecast, findCombatUnitAt, getCityStrength, getUnitMaxMoves } from '../combat/combat.js';
 import {
   computeCityYields,
   computeSeatTotals,
@@ -30,7 +30,7 @@ import {
   getTechEffectiveCost,
   pickAutoBuilding,
 } from '../economy/economy.js';
-import { tileKey } from '../map/hex.js';
+import { hexDist, tileKey } from '../map/hex.js';
 import type { FeedRecord, MatchState } from '../types.js';
 import { computeScoreBreakdown, countFinishedBranches } from '../victory/victory.js';
 import { computeVisibleSet, getRelation } from './visibility.js';
@@ -274,6 +274,8 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       workedTiles: c.workedTiles.slice(),
       lockedTiles: c.lockedTiles.slice(),
       ownedTiles: c.ownedTiles.slice(),
+      lastShotTurn: c.lastShotTurn,
+      cooldownLeftMs: c.lastShotAt > 0 ? Math.max(0, c.lastShotAt + ATTACK_COOLDOWN_MS - nowMs) : 0,
       canShoot: c.lastShotTurn !== state.turn && (c.lastShotAt === 0 || nowMs >= c.lastShotAt + ATTACK_COOLDOWN_MS),
       strength: getCityStrength(state, c),
       hasGarrison: findCombatUnitAt(state, c.q, c.r)?.owner === seatId,
@@ -339,7 +341,31 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       ? state.pausedRemainingMs ?? 0
       : Math.max(0, state.deadlineMs - nowMs);
 
+  const combatForecasts: PlayerView['combatForecasts'] = [];
+  if (!observing && seat.alive) {
+    const targets = [
+      ...units.filter(u => u.owner !== seatId && !u.civilian && !citiesByCoord.has(tileKey(u.q, u.r)))
+        .map(u => ({ kind: 'unit' as const, id: u.id, q: u.q, r: u.r })),
+      ...Array.from(citiesByCoord.values()).filter(c => c.owner !== seatId && visibleSet.has(tileKey(c.q, c.r)))
+        .map(c => ({ kind: 'city' as const, id: c.id, q: c.q, r: c.r })),
+    ];
+    if (targets.length) {
+      const attackers = [
+        ...units.filter(u => u.owner === seatId && !u.civilian).map(u => state.units[u.id]!),
+        ...cities.map(c => state.cities[c.id]!),
+      ];
+      for (const a of attackers) {
+        const range = 'type' in a ? Math.max(1, UNIT_TYPES[a.type].range) : 2;
+        for (const t of targets) {
+          if (hexDist([a.q, a.r], [t.q, t.r]) > range) continue;
+          const f = computeCombatForecast(state, a, t.kind, t.id, nowMs, visibleSet);
+          if (f) combatForecasts.push(f);
+        }
+      }
+    }
+  }
   const view: PlayerView = {
+    combatForecasts,
     matchId: state.id,
     rulesVersion: state.rulesVersion,
     seq: seat.localSeq,

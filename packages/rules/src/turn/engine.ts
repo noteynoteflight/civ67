@@ -1,5 +1,4 @@
 import {
-  ATTACK_COOLDOWN_MS,
   BORDER_CULTURE_STEP,
   BUILDING_BY_ID,
   DEFAULT_TURN_DURATIONS,
@@ -40,7 +39,7 @@ import {
   type UnitTypeId,
   type WonderId,
 } from '@veka/content';
-import { DEFAULT_GAME_MODIFIERS, type Command, type ErrorCode, type FeedEntryView, type GameModifiers, type Receipt } from '@veka/protocol';
+import { DEFAULT_GAME_MODIFIERS, type Command, type CombatForecast, type ErrorCode, type FeedEntryView, type GameModifiers, type Receipt } from '@veka/protocol';
 import {
   canFoundCityAt,
   clearRelationsOnWar,
@@ -52,7 +51,6 @@ import {
   findCombatUnitAt,
   findUnitPath,
   findUnitsAt,
-  getCityStrength,
   getUnitMaxMoves,
   isZoCMove,
   retreatGarrison,
@@ -76,7 +74,7 @@ import {
 } from '../economy/economy.js';
 import { generateMap } from '../map/generate.js';
 import { hexDist, hexNeighbors, isCoastalCity, tileKey } from '../map/hex.js';
-import { createRng, floorCents, hashString, relationKey, roundHalfUp } from '../rng.js';
+import { createRng, floorCents, hashString, relationKey } from '../rng.js';
 import type { ApplyResult, CityState, FeedRecord, MatchConfig, MatchState, SeatState, UnitState } from '../types.js';
 import { computeScoreBreakdown, countFinishedBranches, resolveVictoriesAtTurnClose } from '../victory/victory.js';
 import { getRelation, refreshVisibilityAndContacts, type VisibilityEvent } from '../visibility/visibility.js';
@@ -1214,6 +1212,36 @@ function findSpawnTileForUnit(state: MatchState, city: CityState, type: UnitType
   return null;
 }
 
+function combatError(f: CombatForecast, cmd: Extract<Command, { type: 'ATTACK' | 'CITY_SHOT' }>): ErrorCode | null {
+  if (f.targetRevision !== cmd.targetRevision || (cmd.forecastKey && f.forecastKey !== cmd.forecastKey)) return 'STALE';
+  if (f.canAttack) return null;
+  switch (f.blockedBy) {
+    case 'cooldown':
+    case 'turn': return 'COOLDOWN';
+    case 'peace': return 'NO_WAR';
+    case 'range': return 'OUT_OF_RANGE';
+    case 'moves': return 'NO_MOVES';
+    default: return 'INVALID_COMMAND';
+  }
+}
+
+function advanceAfterCombat(state: MatchState, unit: UnitState, q: number, r: number, events: FeedEntryView[]): void {
+  // A surviving melee escort captures a civilian when it occupies the tile.
+  const civilian = findCivilianUnitAt(state, q, r);
+  if (civilian && civilian.owner !== unit.owner) {
+    const former = civilian.owner;
+    civilian.owner = unit.owner;
+    civilian.moves = 0;
+    civilian.revision++;
+    civilian.autoExplore = false;
+    if (state.seats[former]) state.seats[former]!.ready = false;
+    events.push(pushFeed(state, 'combat', 'Поселенец захвачен.', [q, r], [unit.owner, former]));
+  }
+  unit.q = q;
+  unit.r = r;
+  unit.movedThisTurn = true;
+}
+
 export function applyCommand(
   inputState: MatchState,
   actorId: string,
@@ -1441,42 +1469,12 @@ export function applyCommand(
       if (unit.owner !== actorId) return fail(state, currentSeat, command, 'NOT_OWNER', 'Чужой отряд');
       if (unit.revision !== command.revision) return fail(state, currentSeat, command, 'STALE', 'Отряд изменился');
 
-      let targetOwnerId = '';
-      let targetQ = 0;
-      let targetR = 0;
-      let targetRev = 0;
-      if (command.targetKind === 'unit') {
-        const target = state.units[command.targetId];
-        if (!target) return fail(state, currentSeat, command, 'NOT_FOUND', 'Цель не найдена');
-        targetOwnerId = target.owner;
-        targetQ = target.q;
-        targetR = target.r;
-        targetRev = target.revision;
-      } else {
-        const city = state.cities[command.targetId];
-        if (!city) return fail(state, currentSeat, command, 'NOT_FOUND', 'Город не найден');
-        targetOwnerId = city.owner;
-        targetQ = city.q;
-        targetR = city.r;
-        targetRev = 0;
-      }
-
-      if (command.targetKind === 'unit' && targetRev !== command.targetRevision) {
-        return fail(state, currentSeat, command, 'STALE', 'Цель изменилась, обновите прогноз');
-      }
-
       const forecast = computeCombatForecast(state, unit, command.targetKind, command.targetId, nowMs);
-      if (!forecast || !forecast.canAttack) {
-        const err: ErrorCode =
-          forecast?.cooldownLeftMs && forecast.cooldownLeftMs > 0
-            ? 'COOLDOWN'
-            : forecast?.reason?.includes('война')
-              ? 'NO_WAR'
-              : forecast?.reason?.includes('дальност')
-                ? 'OUT_OF_RANGE'
-                : 'INVALID_COMMAND';
-        return fail(state, currentSeat, command, err, forecast?.reason);
-      }
+      if (!forecast) return fail(state, currentSeat, command, 'NOT_FOUND', 'Цель недоступна');
+      const error = combatError(forecast, command);
+      if (error) return fail(state, currentSeat, command, error,
+        error === 'STALE' ? 'Обстановка изменилась. Выберите цель ещё раз.' : forecast.reason);
+      const { targetOwner: targetOwnerId, q: targetQ, r: targetR } = forecast;
 
       // Apply simultaneous damage
       unit.hp = forecast.attackerHpAfter;
@@ -1513,8 +1511,7 @@ export function applyCommand(
             ),
           );
           if (!forecast.ranged && unit.hp > 0 && !findCombatUnitAt(state, targetQ, targetR)) {
-            unit.q = targetQ;
-            unit.r = targetR;
+            advanceAfterCombat(state, unit, targetQ, targetR, events);
             captured = true;
           }
         } else {
@@ -1533,8 +1530,20 @@ export function applyCommand(
         city.hp = forecast.defenderHpAfter;
         city.tookDamageThisTurn = true;
         if (city.hp <= 0 && !forecast.ranged && unit.hp > 0) {
+          // Capture civilians before elimination removes the defender's remaining units.
+          const civilian = findCivilianUnitAt(state, targetQ, targetR);
+          if (civilian && civilian.owner === city.owner) {
+            civilian.owner = actorId;
+            civilian.moves = 0;
+            civilian.revision++;
+            civilian.autoExplore = false;
+          }
           captureCity(state, city, actorId, events);
+          advanceAfterCombat(state, unit, targetQ, targetR, events);
           captured = true;
+          if (state.seatOrder.filter(id => state.seats[id]?.alive).length === 1) {
+            resolveVictoriesAtTurnClose(state, []);
+          }
         } else {
           events.push(
             pushFeed(
@@ -1571,24 +1580,14 @@ export function applyCommand(
       const city = state.cities[command.city];
       if (!city) return fail(state, currentSeat, command, 'NOT_FOUND', 'Город не найден');
       if (city.owner !== actorId) return fail(state, currentSeat, command, 'NOT_OWNER', 'Чужой город');
-      if (city.lastShotTurn === state.turn) return fail(state, currentSeat, command, 'COOLDOWN', 'Город уже стрелял');
-      if (city.lastShotAt > 0 && nowMs < city.lastShotAt + ATTACK_COOLDOWN_MS) {
-        return fail(state, currentSeat, command, 'COOLDOWN', 'Пауза 5 с');
-      }
-      const target = state.units[command.targetUnit];
-      if (!target) return fail(state, currentSeat, command, 'NOT_FOUND', 'Цель не найдена');
-      if (target.revision !== command.targetRevision) return fail(state, currentSeat, command, 'STALE', 'Цель изменилась');
-      if (getRelation(state, actorId, target.owner).status !== 'war') return fail(state, currentSeat, command, 'NO_WAR', 'Нужна война');
-      if (hexDist([city.q, city.r], [target.q, target.r]) > 2) return fail(state, currentSeat, command, 'OUT_OF_RANGE', 'Вне дальности 2');
-
-      const attStr = getCityStrength(state, city);
-      const defStats = UNIT_TYPES[target.type];
-      const tTile = state.tiles[tileKey(target.q, target.r)];
-      const bonus = tTile ? TERRAINS[tTile.terrain].defenseBonus : 0;
-      const defStr = defStats.melee * (1 + bonus);
-      const dmg = Math.max(8, Math.min(65, roundHalfUp((30 * attStr) / Math.max(1, defStr))));
-
-      target.hp = Math.max(0, target.hp - dmg);
+      const forecast = computeCombatForecast(state, city, 'unit', command.targetUnit, nowMs);
+      if (!forecast) return fail(state, currentSeat, command, 'NOT_FOUND', 'Цель недоступна');
+      const error = combatError(forecast, command);
+      if (error) return fail(state, currentSeat, command, error,
+        error === 'STALE' ? 'Обстановка изменилась. Выберите цель ещё раз.' : forecast.reason);
+      const target = state.units[command.targetUnit]!;
+      const dmg = forecast.attackerDamage;
+      target.hp = forecast.defenderHpAfter;
       target.revision += 1;
       city.lastShotTurn = state.turn;
       city.lastShotAt = nowMs;
@@ -1601,7 +1600,10 @@ export function applyCommand(
       events.push(
         pushFeed(state, 'combat', `Город ${city.name} обстрелял вражеский отряд (-${dmg} HP).`, [target.q, target.r], [actorId, target.owner]),
       );
-      const receipt = makeReceipt(state, currentSeat, command, true);
+      pushVisibilityEvents(state, events, refreshVisibilityAndContacts(state));
+      const receipt = makeReceipt(state, currentSeat, command, true, undefined, undefined, {
+        combat: { attackerHp: city.hp, defenderHp: target.hp, attackerDamage: dmg, defenderDamage: 0 },
+      });
       return { state, receipt, events, turnClosed };
     }
 

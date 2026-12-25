@@ -10,7 +10,7 @@ import type { CombatForecast, Coord } from '@veka/protocol';
 import { hasRiverBetween, hexDist, hexNeighbors, tileKey } from '../map/hex.js';
 import { relationKey, roundHalfUp } from '../rng.js';
 import type { CityState, MatchState, UnitState } from '../types.js';
-import { getRelation } from '../visibility/visibility.js';
+import { computeVisibleSet, getRelation } from '../visibility/visibility.js';
 
 export function getUnitMaxMoves(state: MatchState, unit: UnitState): number {
   const seat = state.seats[unit.owner];
@@ -176,16 +176,25 @@ export function isOnOwnTerritory(state: MatchState, seatId: string, q: number, r
 
 export function computeCombatForecast(
   state: MatchState,
-  attacker: UnitState,
+  attacker: UnitState | CityState,
   targetKind: 'unit' | 'city',
   targetId: string,
   nowMs: number,
+  visible = computeVisibleSet(state, attacker.owner),
 ): CombatForecast | null {
   const attSeat = state.seats[attacker.owner];
   if (!attSeat) return null;
-  const attDef = getUnitStats(attacker.type, attSeat.nation);
-  const cooldownLeftMs =
-    attacker.lastAttackAt > 0 ? Math.max(0, attacker.lastAttackAt + ATTACK_COOLDOWN_MS - nowMs) : 0;
+  const shooter = 'type' in attacker ? attacker : null;
+  const battery = 'lastShotTurn' in attacker ? attacker : null;
+  if (battery && targetKind !== 'unit') return null;
+  const attDef = shooter ? getUnitStats(shooter.type, attSeat.nation) : null;
+  const lastAt = shooter?.lastAttackAt ?? battery!.lastShotAt;
+  const lastTurn = shooter?.lastAttackTurn ?? battery!.lastShotTurn;
+  const cooldownLeftMs = lastAt > 0 ? Math.max(0, lastAt + ATTACK_COOLDOWN_MS - nowMs) : 0;
+  const target = targetKind === 'unit' ? state.units[targetId] : state.cities[targetId];
+  if (!target || target.owner === attacker.owner || !visible.has(tileKey(target.q, target.r))) return null;
+  // A settlement always shields its garrison. Settlers are captured by entering the tile.
+  if ('type' in target && (UNIT_TYPES[target.type].civilian || findCityAt(state, target.q, target.r))) return null;
 
   let tq = 0;
   let tr = 0;
@@ -230,13 +239,14 @@ export function computeCombatForecast(
   }
 
   const dist = hexDist([attacker.q, attacker.r], [tq, tr]);
-  const isRanged = attDef.ranged > 0 && dist >= 1 && dist <= attDef.range;
+  const range = attDef ? Math.max(1, attDef.range) : 2;
+  const isRanged = !attDef || attDef.ranged > 0;
   const isMelee = !isRanged && dist === 1;
   if (isMelee && hasRiverBetween(state, [attacker.q, attacker.r], [tq, tr])) {
     riverPenalty = true;
   }
 
-  const attOnOwn = isOnOwnTerritory(state, attacker.owner, attacker.q, attacker.r) && attSeat.policies.warfare >= 3;
+  const attOnOwn = !!shooter && isOnOwnTerritory(state, attacker.owner, attacker.q, attacker.r) && attSeat.policies.warfare >= 3;
   let attPct = 0;
   if (attOnOwn) attPct += 10;
   // Flanking bonus (+10% per adjacent friendly combat unit next to target, excluding attacker)
@@ -252,13 +262,14 @@ export function computeCombatForecast(
     flankingBonusPct = flankAllies * 10;
     attPct += flankingBonusPct;
   }
-  const attackerPromoPct = attacker.promotions.filter((p) => p === 'assault').length * 15;
+  const attackerPromoPct = (shooter?.promotions.filter((p) => p === 'assault').length ?? 0) * 15;
   attPct += attackerPromoPct;
 
-  let rawAtt = isRanged ? attDef.ranged : attDef.melee;
-  if (!isRanged && attDef.attackBonus) rawAtt += attDef.attackBonus;
-  if (attacker.supplyPenalty) rawAtt *= 0.75;
-  if (isRanged && attDef.siege && targetKind === 'city') rawAtt *= 2;
+  const siegeBonus = !!attDef?.siege && isRanged && targetKind === 'city';
+  let rawAtt = attDef ? (isRanged ? attDef.ranged : attDef.melee + (attDef.attackBonus ?? 0))
+    : getCityStrength(state, battery!);
+  if (shooter?.supplyPenalty) rawAtt *= 0.75;
+  if (siegeBonus) rawAtt *= 2;
   const attStr = rawAtt * (1 + attPct / 100);
 
   let fortifyBonusPct = 0;
@@ -278,49 +289,51 @@ export function computeCombatForecast(
   defPct += fortifyBonusPct + defenderPromoPct;
   const defStr = defBaseStr * (1 + defPct / 100);
 
-  const attackerDamage = computeDamage(attStr, defStr);
-  const defenderDamage = isRanged ? 0 : computeCounterDamage(attStr, defStr);
-
+  const defenderDamage = isRanged ? 0 : Math.min(attacker.hp, computeCounterDamage(attStr, defStr));
+  const attackerHpAfter = attacker.hp - defenderDamage;
+  const floor = targetKind === 'city' && (isRanged || !attackerHpAfter) ? 1 : 0;
+  const attackerDamage = Math.min(Math.max(0, targetHp - floor), computeDamage(attStr, defStr));
   const rel = getRelation(state, attacker.owner, targetOwner);
-  let canAttack = true;
-  let reason: string | undefined;
+  let block: [NonNullable<CombatForecast['blockedBy']>, string] | undefined;
+  if (attDef?.civilian) block = ['civilian', 'Гражданский отряд'];
+  else if (shooter?.embarked) block = ['embarked', 'Сначала высадитесь на сушу'];
+  else if (rel.status !== 'war') block = ['peace', 'Для атаки нужно объявить войну'];
+  else if (dist < 1 || dist > range) block = ['range', 'Вне дальности'];
+  else if (lastTurn === state.turn) block = ['turn', 'Уже атаковал в этом ходу'];
+  else if (shooter && shooter.moves < 0.5) block = ['moves', 'Нет очков движения'];
+  else if (floor && targetHp <= 1) block = ['siege', 'Для захвата нужен выживший боец ближнего боя'];
+  else if (cooldownLeftMs > 0) block = ['cooldown', 'Перезарядка'];
 
-  if (attDef.civilian) {
-    canAttack = false;
-    reason = 'Гражданский отряд';
-  } else if (attacker.embarked) {
-    canAttack = false;
-    reason = 'Атака с транспорта запрещена';
-  } else if (rel.status !== 'war') {
-    canAttack = false;
-    reason = 'Нужна война';
-  } else if (dist < 1 || dist > Math.max(1, attDef.range)) {
-    canAttack = false;
-    reason = 'Вне дальности';
-  } else if (attacker.moves < 0.5) {
-    canAttack = false;
-    reason = 'Нет очков движения';
-  } else if (attacker.lastAttackTurn === state.turn) {
-    canAttack = false;
-    reason = 'Уже атаковал в этот ход';
-  } else if (cooldownLeftMs > 0) {
-    canAttack = false;
-    reason = `Перезарядка ${(cooldownLeftMs / 1000).toFixed(1)} с`;
-  }
-
+  // Include only encounter data visible to the actor. Neither localSeq nor the
+  // countdown belongs here: an unrelated order must not cancel a pinned attack.
+  const targetRevision = 'revision' in target ? target.revision :
+    ((state.seatOrder.indexOf(targetOwner) * 100 + defBaseStr) * 1000 + targetHp) * 2 + Number(garrisonBonus);
+  const forecastKey = [
+    state.turn, attacker.id, shooter?.revision ?? lastTurn, attacker.q, attacker.r, attacker.hp,
+    targetKind, targetId, targetOwner, targetRevision, tq, tr, targetHp, rel.status,
+    findCivilianUnitAt(state, tq, tr)?.id, targetKind === 'city' ? findCombatUnitAt(state, tq, tr)?.id : '',
+    attStr.toFixed(3), defStr.toFixed(3), flankingBonusPct, fortifyBonusPct,
+    terrainBonusPct, Number(riverPenalty), Number(garrisonBonus), attackerDamage, defenderDamage,
+  ].join('/');
   const tTile = state.tiles[tileKey(tq, tr)];
   const terrainLabel = targetKind === 'city' ? 'Город' : tTile ? TERRAINS[tTile.terrain].name : 'Земля';
 
   const result: CombatForecast = {
     attackerId: attacker.id,
-    attackerName: attDef.displayName,
+    attackerKind: shooter ? 'unit' : 'city',
+    attackerName: attDef?.displayName ?? battery!.name,
+    forecastKey, targetRevision, targetOwner, q: tq, r: tr,
+    attackerTerritory: attOnOwn,
+    defenderTerritory: targetOnOwn,
+    attackerUnsupplied: !!shooter?.supplyPenalty,
+    defenderUnsupplied: 'type' in target && target.supplyPenalty,
     targetKind,
     targetId,
     targetName,
     attackerDamage,
     defenderDamage,
-    attackerHpAfter: Math.max(0, attacker.hp - defenderDamage),
-    defenderHpAfter: targetKind === 'city' && isRanged ? Math.max(1, targetHp - attackerDamage) : Math.max(0, targetHp - attackerDamage),
+    attackerHpAfter,
+    defenderHpAfter: targetHp - attackerDamage,
     attackerStrength: Math.round(attStr * 10) / 10,
     defenderStrength: Math.round(defStr * 10) / 10,
     terrainLabel,
@@ -332,11 +345,11 @@ export function computeCombatForecast(
     attackerPromoPct,
     defenderPromoPct,
     ranged: isRanged,
-    siegeBonus: isRanged && attDef.siege && targetKind === 'city',
-    canAttack,
+    siegeBonus,
+    canAttack: !block,
     cooldownLeftMs,
+    ...(block ? { blockedBy: block[0], reason: block[1] } : {}),
   };
-  if (reason) result.reason = reason;
   return result;
 }
 

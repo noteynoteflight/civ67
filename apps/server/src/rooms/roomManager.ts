@@ -80,7 +80,7 @@ export class RoomManager {
   constructor(db: VekaDatabase) {
     this.db = db;
     this.restoreFromDb();
-    this.tickHandle = setInterval(() => this.onTick(), 500);
+    this.tickHandle = setInterval(() => this.onTick(), 100);
     this.tickHandle.unref?.();
   }
 
@@ -635,12 +635,13 @@ export class RoomManager {
           return;
         }
 
-        // 2. Bot actions (rate-limited: up to 2 commands/sec, faster if all humans are ready)
+        // 2. Think normally during live play. Shorten only the wait after all humans are ready.
         const humansReady = room.state.seatOrder.every((id) => {
           const s = room.state!.seats[id]!;
           return s.controller === 'bot' || !s.alive || s.ready;
         });
-        const minGapMs = humansReady ? 200 : 800;
+        const minGapMs = humansReady ? 180 : 800;
+        const turn = room.state.turn;
 
         for (const sid of room.state.seatOrder) {
           const seat = room.state.seats[sid]!;
@@ -654,7 +655,8 @@ export class RoomManager {
           if (cmd) {
             room.lastBotActAt.set(sid, now);
             this.applyCommandInternal(room, sid, cmd, now);
-            if (!room.state || room.state.phase !== 'active') return;
+            if (!room.state || room.state.phase !== 'active' || room.state.turn !== turn) return;
+            if (humansReady && Object.values(room.state.seats).some(s => s.controller === 'human' && s.alive && !s.ready)) return;
           }
         }
       });

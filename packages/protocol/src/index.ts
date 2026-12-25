@@ -69,6 +69,7 @@ export const CommandSchema = z.discriminatedUnion('type', [
     targetKind: z.enum(['unit', 'city']),
     targetId: z.string().min(1).max(40),
     targetRevision: z.number().int().min(0),
+    forecastKey: z.string().min(1).max(300).optional(),
   }),
   z.object({
     ...BaseCommandFields,
@@ -76,6 +77,7 @@ export const CommandSchema = z.discriminatedUnion('type', [
     city: z.string().min(1).max(40),
     targetUnit: z.string().min(1).max(40),
     targetRevision: z.number().int().min(0),
+    forecastKey: z.string().min(1).max(300).optional(),
   }),
   z.object({
     ...BaseCommandFields,
@@ -243,6 +245,7 @@ export const CommandSchema = z.discriminatedUnion('type', [
 ]);
 
 export type Command = z.infer<typeof CommandSchema>;
+export type Order<T extends Command = Command> = T extends Command ? Omit<T, 'id' | 'turn'> : never;
 
 export interface Receipt {
   id: string;
@@ -261,6 +264,18 @@ export interface Receipt {
 }
 
 export interface CombatForecast {
+  attackerKind: 'unit' | 'city';
+  targetRevision: number;
+  targetOwner: string;
+  q: number;
+  r: number;
+  // Stable across unrelated commands and clock ticks. Only the server computes it.
+  forecastKey: string;
+  blockedBy?: 'civilian' | 'embarked' | 'peace' | 'range' | 'moves' | 'turn' | 'cooldown' | 'siege';
+  attackerTerritory: boolean;
+  defenderTerritory: boolean;
+  attackerUnsupplied: boolean;
+  defenderUnsupplied: boolean;
   attackerId: string;
   attackerName: string;
   targetKind: 'unit' | 'city';
@@ -396,6 +411,8 @@ export interface CityDetailView {
   lockedTiles: Coord[];
   ownedTiles: Coord[];
   canShoot: boolean;
+  lastShotTurn: number;
+  cooldownLeftMs: number;
   strength: number;
   hasGarrison: boolean;
   capturedCooldown: number;
@@ -557,6 +574,7 @@ export interface PlayerView {
   seats: SeatSummaryView[];
   tiles: TileView[];
   units: UnitView[];
+  combatForecasts: CombatForecast[];
   cities: CityDetailView[];
   deals: DealView[];
   victoryClaims: VictoryClaimView[];
@@ -674,7 +692,8 @@ export interface RoomLobbyInfo {
 export const ClientWsMessageSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('COMMAND'),
-    command: CommandSchema,
+    command: CommandSchema.refine(cmd => (cmd.type !== 'ATTACK' && cmd.type !== 'CITY_SHOT') || !!cmd.forecastKey,
+      'Обновите прогноз перед атакой'),
   }),
   z.object({
     kind: z.literal('SYNC'),

@@ -231,15 +231,12 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
   });
   for (const city of view.cities) {
     if (!city.canShoot) continue;
-    const target = enemyUnits.find((eu) => hexDist([city.q, city.r], [eu.q, eu.r]) <= 2);
-    if (target) {
+    const shot = view.combatForecasts.filter(f => f.attackerId === city.id && f.canAttack)
+      .sort((a,b) => a.defenderHpAfter - b.defenderHpAfter)[0];
+    if (shot) {
       return {
-        id: cid('cshot'),
-        turn: view.turn,
-        type: 'CITY_SHOT',
-        city: city.id,
-        targetUnit: target.id,
-        targetRevision: target.revision,
+        id: cid('cshot'), turn: view.turn, type: 'CITY_SHOT', city: city.id,
+        targetUnit: shot.targetId, targetRevision: shot.targetRevision, forecastKey: shot.forecastKey,
       };
     }
   }
@@ -282,39 +279,17 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
     }
 
     // Combat unit: attack adjacent/ranged enemy at war if off cooldown
-    if (unit.lastAttackTurn !== view.turn && unit.cooldownLeftMs <= 0 && !unit.embarked && unit.moves >= 0.5) {
-      const maxRange = Math.max(1, unit.range);
-      const targetUnit = enemyUnits.find(eu => !tileMap.get(tileKey(eu.q, eu.r))?.city
-        && !eu.civilian && hexDist([unit.q, unit.r], [eu.q, eu.r]) <= maxRange);
-      if (targetUnit && (unit.hp >= 35 || unit.ranged > 0)) {
-        return {
-          id: cid('atk'),
-          turn: view.turn,
-          type: 'ATTACK',
-          unit: unit.id,
-          revision: unit.revision,
-          targetKind: 'unit',
-          targetId: targetUnit.id,
-          targetRevision: targetUnit.revision,
-        };
-      }
-      const targetCity = allKnownCities.find((c) => {
-        if (c.owner === view.mySeatId || tileMap.get(tileKey(c.q,c.r))?.state !== 'visible') return false;
-        const s = view.seats.find((x) => x.id === c.owner);
-        return s?.relation === 'war' && hexDist([unit.q, unit.r], [c.q, c.r]) <= maxRange;
-      });
-      if (targetCity) {
-        return {
-          id: cid('atkc'),
-          turn: view.turn,
-          type: 'ATTACK',
-          unit: unit.id,
-          revision: unit.revision,
-          targetKind: 'city',
-          targetId: targetCity.id,
-          targetRevision: 0,
-        };
-      }
+    const attacks = view.combatForecasts.filter(f => f.attackerId === unit.id && f.canAttack && f.attackerHpAfter > 0);
+    // Prefer a finishing blow, then a favourable exchange. Preserve wounded melee troops.
+    const shot = attacks.filter(f => f.ranged || !f.defenderHpAfter || unit.hp >= 35)
+      .sort((a,b) => (Number(a.defenderHpAfter > 0) - Number(b.defenderHpAfter > 0)) ||
+        (b.attackerDamage - b.defenderDamage) - (a.attackerDamage - a.defenderDamage))[0];
+    if (shot) {
+      return {
+        id: cid('atk'), turn: view.turn, type: 'ATTACK', unit: unit.id, revision: unit.revision,
+        targetKind: shot.targetKind, targetId: shot.targetId, targetRevision: shot.targetRevision,
+        forecastKey: shot.forecastKey,
+      };
     }
 
     // Heal if injured
