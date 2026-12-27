@@ -6,6 +6,31 @@ import { buildServer } from '../../apps/server/dist/index.js';
 import { RoomManager } from '../../apps/server/dist/rooms/roomManager.js';
 import { projectView } from '../../packages/rules/dist/index.js';
 
+test('existing v4 and new v5 games keep their respective space costs on restart',async()=>{
+  const {app,db,rooms}=await buildServer({host:'127.0.0.1',port:0,dbPath:':memory:'});
+  let restored;
+  try {
+    const create=()=>rooms.createRoom({quickStart:true,botCount:1,maxTurns:160,seed:'long-space'});
+    const old=create(), current=create();
+    const legacyRoom=rooms.rooms.get(old.roomId);
+    legacyRoom.state.rulesVersion=4;
+    rooms.applyCommandInternal(legacyRoom,old.seatId,{type:'COURSE',course:'tradition',id:'save-old',turn:1},Date.now());
+    rooms.close();
+    restored=new RoomManager(db);
+    for(const [session,version,cost] of [[old,4,3225],[current,5,3000]]) {
+      const state=restored.rooms.get(session.roomId).state;
+      assert.equal(state.rulesVersion,version);
+      const view=projectView(state,session.seatId);
+      assert.equal(view.self.techCosts.rocketry,cost);
+      assert.equal(view.self.techCosts.computing,cost);
+      assert.equal(view.self.techCosts.comms,3225);
+    }
+  } finally {
+    restored?.close();
+    await app.close();
+  }
+});
+
 test('v3 rooms survive a manager restart with their original fair production cost',async()=>{
   const {app,db,rooms}=await buildServer({host:'127.0.0.1',port:0,dbPath:':memory:'});
   let restored;
@@ -13,7 +38,7 @@ test('v3 rooms survive a manager restart with their original fair production cos
     const {roomId,seatId}=rooms.createRoom({quickStart:true,botCount:1,seed:'legacy-fair'});
     const room=rooms.rooms.get(roomId);
     const state=room.state;
-    assert.equal(state.rulesVersion,4);
+    assert.equal(state.rulesVersion,5);
     state.rulesVersion=3;
     const city=Object.values(state.cities).find(c=>c.owner===seatId);
     state.seats[seatId].techs.push('comms');

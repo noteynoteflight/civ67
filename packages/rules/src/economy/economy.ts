@@ -506,7 +506,7 @@ export function computeSeatTotals(state: MatchState, seatId: string): {
 
 export function getTechEffectiveCost(state: MatchState, seatId: string, techId: TechId): number {
   const tech = TECH_BY_ID[techId];
-  const base = researchPrice(state, tech.era, tech.cost, cityCount(state, seatId));
+  const base = researchPrice(state, tech.era, tech.cost, cityCount(state, seatId), techId);
   const others = state.seatOrder.filter((id) => id !== seatId && state.seats[id]?.alive);
   if (others.length === 0) return base;
   const needed = Math.ceil(others.length / 2);

@@ -1,4 +1,5 @@
 import {
+  MIN_CITY_DISTANCE,
   NATURAL_WONDERS,
   RESOURCES,
   TERRAINS,
@@ -49,6 +50,27 @@ function fbm(x: number, y: number, seedHash: number): number {
     amp *= 0.45;
   }
   return val;
+}
+
+// On split maps a distant starting point can be a tiny rock. Require four
+// possible sites, not four simultaneous cities, reachable before Navigation.
+function canExpandOnLand(tiles: Record<string, TileState>, start: Coord, starts: Coord[]): boolean {
+  const open = [start];
+  const seen = new Set([tileKey(...start)]);
+  let sites = 0;
+  for (const cell of open) {
+    for (const next of hexNeighbors(...cell)) {
+      const key = tileKey(...next);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const tile = tiles[key];
+      if (!tile || !TERRAINS[tile.terrain].passableLand) continue;
+      open.push(next);
+      if (TERRAINS[tile.terrain].settleable && hexDist(start, next) <= 8
+          && starts.every(c => hexDist(c, next) >= MIN_CITY_DISTANCE) && ++sites >= 4) return true;
+    }
+  }
+  return false;
 }
 
 function findLandConnected(tiles: Record<string, TileState>, starts: Coord[]): boolean {
@@ -207,7 +229,8 @@ export function generateMap(
         // Keep outer ring ocean/coast for clean atlas frame
         const isBorder = col === 0 || col === width - 1 || row === 0 || row === height - 1;
         const mntCut = mapType === 'highlands' ? 0.66 : 0.77;
-        const hillCut = mapType === 'highlands' ? 0.5 : 0.63;
+        // Keep the peak threshold fixed. Lower slopes can support farms.
+        const hillCut = mapType === 'highlands' ? 0.60 : 0.63;
         let terrain: TerrainId;
         if (isBorder || (mapType !== 'highlands' && h < seaLevel) || (mapType === 'highlands' && h < seaLevel - 0.08)) {
           terrain = 'ocean';
@@ -215,7 +238,7 @@ export function generateMap(
           terrain = 'coast';
         } else if (h > mntCut && m > (mapType === 'highlands' ? 0.42 : 0.55)) {
           terrain = 'mountain';
-        } else if (h > hillCut || m > (mapType === 'highlands' ? 0.62 : 0.72)) {
+        } else if (h > hillCut || m > (mapType === 'highlands' ? 0.68 : 0.72)) {
           terrain = 'hills';
         } else if (m < 0.26 && Math.abs(ny) < 0.55 && mapType !== 'highlands') {
           terrain = 'desert';
@@ -343,7 +366,9 @@ export function generateMap(
           minPair = Math.min(minPair, hexDist(picked[i]!, picked[j]!));
         }
       }
-      if (minPair > bestScore && (!requireConnected || subSeed > 40 || findLandConnected(tiles, picked))) {
+      if (minPair <= bestScore) continue;
+      if (requireConnected && subSeed <= 40 ? findLandConnected(tiles, picked)
+          : picked.every(start => canExpandOnLand(tiles, start, picked))) {
         bestScore = minPair;
         bestStarts = picked;
       }
@@ -386,7 +411,9 @@ export function generateMap(
       let prodCount = landRing.filter((t) => TERRAINS[t.terrain].production >= 2).length;
       for (let idx = landRing.length - 1; idx >= 0 && prodCount < 1; idx--) {
         const t = landRing[idx]!;
+        if (foodCount <= 2 && TERRAINS[t.terrain].food >= 2) continue;
         if (TERRAINS[t.terrain].production < 2) {
+          if (TERRAINS[t.terrain].food >= 2) foodCount--;
           t.terrain = 'hills';
           prodCount++;
         }
@@ -411,7 +438,8 @@ export function generateMap(
         const target = landRing[1]!;
         target.resource = strategics[si % strategics.length]!;
         if (target.resource === 'iron' && !RESOURCES.iron.terrains.includes(target.terrain)) {
-          target.terrain = 'hills';
+          // Iron also occurs on plains. Do not sacrifice the second food tile.
+          target.terrain = foodCount <= 2 && TERRAINS[target.terrain].food >= 2 ? 'plains' : 'hills';
         }
       }
     }

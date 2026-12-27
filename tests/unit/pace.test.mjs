@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMatch, projectView, applyCommand, closeTurn, getTechEffectiveCost, computeCityYields, assignWorkersForCity } from '../../packages/rules/dist/index.js';
+import { createMatch, generateMap, hexNeighbors, tileKey, hexDist, projectView, applyCommand, closeTurn, getTechEffectiveCost, computeCityYields, assignWorkersForCity } from '../../packages/rules/dist/index.js';
 import { planBotAction } from '../../packages/bots/dist/index.js';
 import * as content from '../../packages/content/dist/index.js';
 
@@ -11,6 +11,106 @@ function match(maxTurns = 120, modifiers = {}) {
 const issue = (s,cmd) => applyCommand(s,'s0',{id:'c'+s.seats.s0.localSeq,turn:s.turn,...cmd},11000);
 const own = s => projectView(s,'s0',11000);
 const capital = s => Object.values(s.cities).find(c=>c.owner==='s0');
+
+test('only new long games drop the extra late growth surcharge for the two space technologies',()=>{
+  for (const limit of [60,90,120,160,200]) {
+    const state=match(limit);
+    const saved=structuredClone(state);
+    saved.rulesVersion=4;
+    for (const tech of ['rocketry','computing']) {
+      const current=getTechEffectiveCost(state,'s0',tech);
+      assert.equal(current,Math.round(2250*limit/120));
+      assert.equal(own(state).self.techCosts[tech],current);
+      if(limit>120) assert.ok(current<getTechEffectiveCost(saved,'s0',tech));
+      else assert.equal(current,getTechEffectiveCost(saved,'s0',tech));
+    }
+    for (const tech of ['comms','ballistics','education']) {
+      assert.equal(getTechEffectiveCost(state,'s0',tech),getTechEffectiveCost(saved,'s0',tech));
+    }
+  }
+});
+
+test('researcher buys an unlocked university from surplus gold without wasting near-finished production',()=>{
+  for(const limit of [160,200]){
+    const v=own(match(limit)), c=v.cities[0];
+    const price=content.orderPrice(v,'building',content.BUILDING_BY_ID.university.cost);
+    Object.assign(v.self,{course:'tradition',techs:['writing','craft','trade','citizenship_tech','education'],
+      currentTech:'printing',era:2,gold:price*content.GOLD_BUY_MULTIPLIER+50});
+    Object.assign(c,{buildings:['library'],population:5,queue:[{kind:'building',refId:'granary'}]});
+    const buy=planBotAction(v,'researcher',1);
+    assert.equal(buy.type,'BUY_ORDER');
+    assert.equal(buy.order.refId,'university');
+    assert.equal(buy.city,c.id);
+    c.productionByOrder['building:university']=price-1;
+    assert.notEqual(planBotAction(v,'researcher',2).type,'BUY_ORDER');
+    c.productionByOrder['building:university']=0;
+    v.self.gold=price*content.GOLD_BUY_MULTIPLIER-1;
+    assert.notEqual(planBotAction(v,'researcher',3).type,'BUY_ORDER');
+  }
+});
+
+test('island capitals have reachable expansion choices before navigation',()=>{
+  for (const [seed,mapType] of [['ATLAS34','archipelago'],['ATLAS40','archipelago'],['ATLAS24','twin_worlds']]) {
+    const {tiles,starts,subSeed}=generateMap(4,seed,undefined,undefined,{mapType});
+    assert.ok(subSeed < 100);
+    for(const capital of starts) {
+      const open=[capital], visited=new Set([tileKey(...capital)]);
+      for(const cell of open) {
+        for(const next of hexNeighbors(...cell)) {
+          const key=tileKey(...next), tile=tiles[key];
+          if(!tile || visited.has(key) || !content.TERRAINS[tile.terrain].passableLand) continue;
+          visited.add(key);
+          open.push(next);
+        }
+      }
+      const choices=open.filter(p=>hexDist(p,capital)<=8 && content.TERRAINS[tiles[tileKey(...p)].terrain].settleable &&
+        starts.every(c=>hexDist(c,p)>=content.MIN_CITY_DISTANCE));
+      assert.ok(choices.length>=4,seed+' '+capital+' only has '+choices.length+' sites');
+    }
+  }
+});
+
+test('production and iron placement preserve two food tiles at every capital',()=>{
+  const {tiles,starts}=generateMap(4,'ATLAS32',undefined,undefined,{mapType:'highlands'});
+  for (const start of starts) {
+    const ring=hexNeighbors(...start).map(p=>content.TERRAINS[tiles[tileKey(...p)].terrain]).filter(t=>t.passableLand);
+    assert.ok(ring.filter(t=>t.food>=2).length>=2,'food at '+start);
+    assert.ok(ring.some(t=>t.production>=2),'production at '+start);
+  }
+});
+
+test('highlands keep their mountains but offer food sites outside the starting rings',()=>{
+  const {tiles,starts}=generateMap(4,'ATLAS37',undefined,undefined,{mapType:'highlands'});
+  const wild=Object.values(tiles).filter(t=>starts.every(c=>hexDist(c,[t.q,t.r])>1));
+  const land=wild.filter(t=>content.TERRAINS[t.terrain].passableLand);
+  assert.ok(wild.filter(t=>t.terrain==='mountain').length>wild.length/5);
+  assert.ok(land.filter(t=>content.TERRAINS[t.terrain].food>=2).length>=land.length/6);
+});
+
+test('invasion crosses a known strait only with navigation and lands before attacking',()=>{
+  const v=own(match(160,{mapType:'twin_worlds'}));
+  v.turn=70;
+  Object.assign(v.self,{course:'expansion',techs:['writing','craft','trade','citizenship_tech'],
+    currentTech:'mechanics',era:2,gold:0});
+  v.cities[0].queue=[{kind:'building',refId:'library'}];
+  v.seats.find(s=>s.id==='s1').relation='war';
+  const soldier={...v.units[0],type:'warrior',q:0,r:0,moves:2,maxMoves:2,range:1};
+  v.units=[soldier];
+  v.tiles=['plains','coast','ocean','plains','plains'].map((terrain,q)=>({q,r:0,terrain,state:'visible'}));
+  v.tiles[4].city={id:'enemy',owner:'s1',originalCapitalOf:'s1'};
+  assert.notEqual(planBotAction(v,'conqueror',1).type,'MOVE');
+  v.self.techs.push('navigation');
+  for(let q=0;q<3;q++) {
+    Object.assign(soldier,{q,embarked:q>0});
+    const cmd=planBotAction(v,'conqueror',q+2);
+    assert.equal(cmd.type,'MOVE');
+    assert.deepEqual(cmd.to,[q+1,0]);
+  }
+  Object.assign(soldier,{q:2,type:'catapult',range:2});
+  assert.deepEqual(planBotAction(v,'conqueror',5).to,[3,0]);
+  v.tiles[3]={q:3,r:0,state:'hidden'};
+  assert.notDeepEqual(planBotAction(v,'conqueror',6).to,[3,0]);
+});
 
 test('conqueror prepares siege equipment and can declare war on a visible undefended capital',()=>{
   const view=own(match());

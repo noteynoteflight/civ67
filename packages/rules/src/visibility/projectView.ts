@@ -369,6 +369,7 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
   const view: PlayerView = {
     combatForecasts,
     matchId: state.id,
+    mapType: state.modifiers?.mapType ?? 'continents',
     rulesVersion: state.rulesVersion,
     seq: seat.localSeq,
     serverTimeMs: nowMs,

@@ -1,4 +1,4 @@
-export const RULES_VERSION = 4 as const;
+export const RULES_VERSION = 5 as const;
 export const MAX_TURNS = 120 as const;
 export const TURN_PRESETS = [60, 90, MAX_TURNS, 160, 200] as const;
 export type Pace = { rulesVersion: number; maxTurns: number };
@@ -14,11 +14,14 @@ export function pacedCost(game: Pace, base: number): number {
 
 // Later discoveries absorb the population and university boom. An extra city
 // still pays for itself once developed. No cap on cities or minimum win turn.
-export function researchPrice(game: Pace, era: number, base: number, cities: number): number {
+export function researchPrice(game: Pace, era: number, base: number, cities: number, tech: TechId): number {
   if (game.rulesVersion < 3) return base;
   const eraMultiplier = [1, 1.38, 2.35, 3.65, 2.5][era] ?? 1;
   // Long games have more time for map exploration, gold purchases and trade.
-  const lateGrowth = 1 + Math.max(0, turnScale(game) - 1) * Math.min(era, 3) * 0.075;
+  // The space race needs two final-era discoveries. Both still pay the
+  // normal turn and empire scales, without the additional long-game surcharge.
+  const spaceTech = game.rulesVersion >= 5 && (tech === 'computing' || tech === 'rocketry');
+  const lateGrowth = spaceTech ? 1 : 1 + Math.max(0, turnScale(game) - 1) * Math.min(era, 3) * 0.075;
   return pacedCost(game, base * eraMultiplier * lateGrowth * (1 + 0.12 * Math.max(0, cities - 4)));
 }
 

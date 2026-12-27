@@ -2,7 +2,7 @@
 // Run after build. One JSON line per match, suitable for combining independent batches.
 import { createMatch, applyCommand, closeTurn, projectView, computeSeatTotals } from '../../packages/rules/dist/index.js';
 import { getBotPersona, planBotAction } from '../../packages/bots/dist/index.js';
-import { NATIONS } from '../../packages/content/dist/index.js';
+import { MAP_TYPES, NATIONS } from '../../packages/content/dist/index.js';
 import { pathToFileURL } from 'node:url';
 
 export function simulate({seed, maxTurns, count = 2, swap = false, pair = false, modifiers = {}, offset = 0}) {
@@ -13,7 +13,7 @@ export function simulate({seed, maxTurns, count = 2, swap = false, pair = false,
   let state = createMatch({ id:'benchmark', seats, startTimeMs:now, maxTurns, firstHalfSec:45, secondHalfSec:90, modifiers },seed);
   const players = seats.map(({id,nation},i) => ({
     id,nation,persona:pair ? ['researcher','diplomat'][(i + Number(swap))%2] : getBotPersona(seed,id),
-    cityAttacks:0, captures:0, capitalsTaken:[], era:[1], samples:[], course:null, project:null, university:null, secondCity:null,
+    embarkations:0, landings:0, cityAttacks:0, captures:0, capitalsTaken:[], era:[1], samples:[], course:null, project:null, university:null, secondCity:null,
   }));
   const rejected = {}, actions = {};
   let counter=0, deadlines=0, last=0, t0=performance.now();
@@ -44,6 +44,12 @@ export function simulate({seed, maxTurns, count = 2, swap = false, pair = false,
       const cmd=planBotAction(view,p.persona,++counter);
       if (!cmd) continue;
       const r=applyCommand(state,p.id,cmd,now);
+      if (cmd.type==='MOVE' && r.receipt.ok) {
+        const wasEmbarked=state.units[cmd.unit]?.embarked;
+        const embarked=r.state.units[cmd.unit]?.embarked;
+        if (embarked && !wasEmbarked) p.embarkations++;
+        if (wasEmbarked && !embarked) p.landings++;
+      }
       state=r.state;
       if (cmd.type==='ATTACK' && cmd.targetKind==='city' && r.receipt.ok) {
         p.cityAttacks++;
@@ -64,15 +70,21 @@ export function simulate({seed, maxTurns, count = 2, swap = false, pair = false,
   }
   sample();
   if (!state.result) throw new Error('Unfinished match');
-  return {seed,maxTurns,count,swap,turn:state.turn,reason:state.result.reason,winners:state.result.winners,
+  return {seed,mapType:state.modifiers.mapType,subSeed:state.subSeed,maxTurns,count,swap,turn:state.turn,reason:state.result.reason,winners:state.result.winners,
     players,actions,rejected,deadlines,elapsedMs:Math.round(performance.now()-t0)};
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
-  const [limits='120,160,200',seeds='ATLAS1',n='2',mode='natural',offset='0']=process.argv.slice(2);
-  for(const seed of seeds.split(',')) for (const maxTurns of limits.split(',').map(Number)) {
+  const [limits='120,160,200',seeds='ATLAS1',n='2',mode='natural',offset='0',presets='continents']=process.argv.slice(2);
+  // Rotate map types by seed, never by game length or seat swap.
+  const maps=presets.split(',');
+  for (const id of maps) {
+    if (!MAP_TYPES.some(m=>m.id===id)) throw new Error('Unknown map type: '+id);
+  }
+  for(const [index,seed] of seeds.split(',').entries()) for (const maxTurns of limits.split(',').map(Number)) {
+    const modifiers={mapType:maps[index % maps.length]};
     for (const swap of (mode==='pair'?[false,true]:[false])) {
-      console.log(JSON.stringify(simulate({seed,maxTurns,count:Number(n),pair:mode==='pair',swap,offset:Number(offset)})));
+      console.log(JSON.stringify(simulate({seed,maxTurns,modifiers,count:Number(n),pair:mode==='pair',swap,offset:Number(offset)})));
     }
   }
 }

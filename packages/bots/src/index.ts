@@ -75,8 +75,10 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
   const culturePlan = view.victoryOptions.culture &&
     (!view.victoryOptions.science || persona === 'builder' || persona === 'diplomat');
   const campaign = persona === 'conqueror' && view.victoryOptions.conquest;
+  // The map preset is public in the lobby. Do not infer undiscovered coasts.
+  const islandMap = view.mapType === 'archipelago' || view.mapType === 'twin_worlds';
   const priorities = [
-    'writing', 'craft', 'trade', 'citizenship_tech',
+    'writing', 'craft', islandMap ? 'navigation' : 'trade', 'citizenship_tech',
     ...(campaign ? ['mechanics', 'education', 'ballistics', 'steam']
       : ['education', 'printing', 'steam', 'ballistics']),
     ...(culturePlan ? ['comms', 'rocketry', 'computing'] : ['rocketry', 'computing', 'comms']),
@@ -124,6 +126,19 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
     if (u.owner === view.mySeatId && u.promotionsReady > 0) {
       const promo = u.hp < 60 ? 'instant_heal' : persona === 'conqueror' ? 'assault' : 'entrench';
       return { id: cid('promo'), turn: view.turn, type: 'PROMOTE', unit: u.id, revision: u.revision, promotion: promo };
+    }
+  }
+
+  // A university pays per citizen. Buy in the largest eligible city first,
+  // keeping a reserve and finishing existing builds if over half paid for.
+  if (persona === 'researcher' && view.victoryOptions.science && view.self.techs.includes('education')) {
+    const cost = orderPrice(view,'building',BUILDING_BY_ID.university.cost);
+    if (view.self.gold >= cost * GOLD_BUY_MULTIPLIER + 50) {
+      const campus = view.cities.filter(c => c.buildings.includes('library') && !c.buildings.includes('university')
+        && (c.productionByOrder['building:university'] ?? 0) < cost / 2)
+        .sort((a,b) => b.population - a.population)[0];
+      if (campus) return {id:cid('campus'),type:'BUY_ORDER',turn:view.turn,city:campus.id,
+        order:{kind:'building',refId:'university'}};
     }
   }
 
@@ -354,7 +369,7 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
       if (unit.fortified) continue;
       return { id:cid('guard'), turn:view.turn, type:'FORTIFY', unit:unit.id, revision:unit.revision };
     }
-    if (campaign) {
+    if (campaign || (islandMap && view.self.techs.includes('navigation'))) {
       const step = march(view, tileMap, unit, target);
       if (step) return { id:cid('march'), turn:view.turn, type:'MOVE', unit:unit.id, revision:unit.revision, to:step };
       return { id:cid('hold'), turn:view.turn, type:'FORTIFY', unit:unit.id, revision:unit.revision };
@@ -380,6 +395,13 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
   return { id: cid('ready'), turn: view.turn, type: 'READY', value: true };
 }
 
+function canTraverse(view: PlayerView, unit: UnitView, terrain: string): boolean {
+  const tile = TERRAINS[terrain as TerrainId];
+  if (!tile) return false;
+  if (unit.naval) return tile.passableNaval;
+  return tile.passableLand || (tile.passableNaval && view.self.techs.includes('navigation'));
+}
+
 // Find a firing position or a frontier. Do not walk back and forth when the
 // next step costs more movement than remains this turn.
 function march(view:PlayerView, tiles:Map<string,TileView>, unit:UnitView, target?:{q:number;r:number}):Coord|null {
@@ -398,7 +420,9 @@ function march(view:PlayerView, tiles:Map<string,TileView>, unit:UnitView, targe
   for (let i=0; i<open.length; i++) {
     const {at, first} = open[i]!;
     const d = target ? hexDist(at,[target.q,target.r]) : 0;
-    if (target && d <= range) {
+    // Embarked land units cannot fire or occupy a city from the water.
+    const terrain = tiles.get(tileKey(...at))?.terrain;
+    if (target && d <= range && terrain && (unit.naval || TERRAINS[terrain as TerrainId].passableLand)) {
       if (!i) return null;
       best = first;
       break;
@@ -413,7 +437,7 @@ function march(view:PlayerView, tiles:Map<string,TileView>, unit:UnitView, targe
         continue;
       }
       seen.add(key);
-      if (!tile?.terrain || !TERRAINS[tile.terrain as TerrainId].passableLand || occupied.has(key)
+      if (!tile?.terrain || !canTraverse(view,unit,tile.terrain) || occupied.has(key)
         || (tile.ownerSeat && !allowed.has(tile.ownerSeat)) || (tile.city && tile.city.owner !== unit.owner)) continue;
       open.push({ at:next, first:i ? first : next });
     }
@@ -444,7 +468,7 @@ function settlementRoute(
       if (seen.has(k)) continue;
       seen.add(k);
       const t=tiles.get(k);
-      if (!t?.terrain || !TERRAINS[t.terrain as TerrainId]?.passableLand ||
+      if (!t?.terrain || !canTraverse(view,unit,t.terrain) ||
           (t.ownerSeat && t.ownerSeat !== unit.owner)) continue;
       if (view.units.some(u=>u.q===xy[0] && u.r===xy[1] && (u.civilian || u.owner !== unit.owner))) continue;
       const step = distance ? first : xy;
@@ -491,7 +515,7 @@ function pickMoveStep(
     if (!t || t.state === 'hidden' || !t.terrain) continue;
     const ter = TERRAINS[t.terrain as TerrainId];
     if (!ter) continue;
-    if (def.naval ? !ter.passableNaval : !ter.passableLand) continue;
+    if (!canTraverse(view,unit,t.terrain)) continue;
     if (t.city && t.city.owner !== view.mySeatId) continue;
     if (t.ownerSeat && t.ownerSeat !== view.mySeatId) {
       const s = view.seats.find((x) => x.id === t.ownerSeat);
@@ -505,7 +529,9 @@ function pickMoveStep(
     const from = tileMap.get(tileKey(unit.q, unit.r));
     const direction = HEX_DIRS.findIndex(([x,y]) => x === dq && y === dr);
     const river = from?.rivers?.includes(direction) || t.rivers?.includes((direction+3)%6);
-    const cost = from?.road && t.road ? 0.5 : ter.moveCost + (river && !def.naval ? 1 : 0);
+    // As in computeStepCost, embarking or landing consumes the remaining moves.
+    const cost = def.naval ? 2 : unit.embarked !== ter.passableNaval ? unit.moves
+      : ter.passableNaval ? 2 : from?.road && t.road ? 0.5 : ter.moveCost + (river ? 1 : 0);
     if (unit.moves < cost && unit.moves < unit.maxMoves - 0.01) continue;
 
     const sc = scoreFn(nq, nr);

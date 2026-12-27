@@ -508,6 +508,7 @@ export interface ScoreBreakdown {
 
 export interface PlayerView {
   matchId: string;
+  mapType: MapType;
   rulesVersion: number;
   seq: number;
   serverTimeMs: number;
