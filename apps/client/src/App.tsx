@@ -55,6 +55,7 @@ import {
   liveForecast,
   tileKey,
 } from './map/hexMath';
+import { armyColors } from './ui/armyColors';
 import { BattlePanel } from './ui/BattlePanel';
 import { VekaWsClient } from './network/wsClient';
 import { CustomLobbyScreen, EntryFolioScreen } from './ui/EntryAndLobby';
@@ -1233,7 +1234,7 @@ export function App() {
         id: 'urgent-city-shot',
         cls: 'combat',
         icon: 'target',
-        label: `${shooterCity.name}: цель в радиусе обстрела`,
+        label: `${shooterCity.name} может стрелять`,
         onClick: () => {
           setSelectedCityId(shooterCity.id);
           setSelectedUnitId(null);
@@ -1272,8 +1273,14 @@ export function App() {
     }
   }
 
+  // At high zoom compress the docks before capping scale on very narrow windows.
+  const dockScale = Math.min(hudScale, Math.max(.6, (viewportSize.w - 48) / 1040));
+  const selectedColors = selectedUnit ? armyColors(NATION_BY_ID[view.seats.find(s => s.id === selectedUnit.owner)?.nation as NationId]) : null;
+  const targetNation = forecast ? NATION_BY_ID[view.seats.find(s => s.id === forecast.targetOwner)?.nation as NationId] : null;
+
   return (
-    <div style={{ ['--hud-scale' as string]: hudScale }}>
+    <div className="tactical" data-compact={viewportSize.w / dockScale < 1280}
+      style={{ ['--hud-scale' as string]: dockScale }}>
       <HexMapCanvas
         view={view}
         viewReceivedAt={viewReceivedAt}
@@ -1296,80 +1303,79 @@ export function App() {
 
       {view.self.goldenAgeTurns > 0 && <div className="golden-age-vignette" />}
       {!connected && <div className="disconnect-banner">Связь потеряна — переподключение...</div>}
-      {turnRibbon && connected && (
-        <div className="turn-ribbon tabular">
-          <strong>Ход {turnRibbon.turn}</strong>
-          <span className="ctx-sub">{turnRibbon.year} · {turnRibbon.era}</span>
-          <span style={{ color: 'var(--gold-bright)' }}>{turnRibbon.gold >= 0 ? `+${turnRibbon.gold}` : turnRibbon.gold} зол.</span>
-          <span style={{ color: 'var(--science-bright)' }}>+{turnRibbon.science} нау.</span>
-          <span style={{ color: 'var(--culture-bright)' }}>+{turnRibbon.culture} кул.</span>
-        </div>
-      )}
-      {celebration && (
-        <div className={`celebration-card ${celebration.tone}`} role="status">
-          <div className="celebration-kicker">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Icon
-                name={celebration.tone === 'natural' ? 'landmark' : celebration.tone === 'era' ? 'crown' : celebration.tone === 'wonder' ? 'wonder' : 'science'}
-                size={14}
-              />
-              {celebration.kicker}
-            </span>
-            <button className="notif-dismiss" onClick={() => setCelebration(null)} aria-label="Скрыть">
-              <Icon name="close" size={14} />
-            </button>
+      <div className="match-notices">
+        {turnRibbon && connected && (
+          <div className="turn-ribbon tabular">
+            <strong>Ход {turnRibbon.turn}</strong>
+            <span className="ctx-sub">{turnRibbon.year} · {turnRibbon.era}</span>
+            <span style={{ color: 'var(--gold-bright)' }}>{turnRibbon.gold >= 0 ? `+${turnRibbon.gold}` : turnRibbon.gold} зол.</span>
+            <span style={{ color: 'var(--science-bright)' }}>+{turnRibbon.science} нау.</span>
+            <span style={{ color: 'var(--culture-bright)' }}>+{turnRibbon.culture} кул.</span>
           </div>
-          <div className="celebration-title">{celebration.title}</div>
-          <div className="ctx-sub">{celebration.detail}</div>
-          {celebration.quote && <div className="celebration-quote">{celebration.quote}</div>}
-        </div>
-      )}
-      {toast && <div className="hud-toast">{toast}</div>}
-      {view.victoryClaims.length > 0 && view.phase !== 'ended' && (
-        <div className="victory-banner">
-          <Icon name="alert" size={14} />
-          <span>
-            Заявка на победу: {NATION_BY_ID[view.victoryClaims[0]!.nation as NationId]?.name} ({view.victoryClaims[0]!.kind}) — {view.victoryClaims[0]!.cityName}
-          </span>
-        </div>
-      )}
+        )}
+        {celebration && (
+          <div className={`celebration-card ${celebration.tone}`} role="status">
+            <div className="celebration-kicker">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Icon
+                  name={celebration.tone === 'natural' ? 'landmark' : celebration.tone === 'era' ? 'crown' : celebration.tone === 'wonder' ? 'wonder' : 'science'}
+                  size={14}
+                />
+                {celebration.kicker}
+              </span>
+              <button className="notif-dismiss" onClick={() => setCelebration(null)} aria-label="Скрыть">
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+            <div className="celebration-title">{celebration.title}</div>
+            <div className="ctx-sub">{celebration.detail}</div>
+            {celebration.quote && <div className="celebration-quote">{celebration.quote}</div>}
+          </div>
+        )}
+        {toast && <div className="hud-toast">{toast}</div>}
+        {view.victoryClaims.length > 0 && view.phase !== 'ended' && (
+          <div className="victory-banner">
+            <Icon name="alert" size={14} />
+            <span>
+              Заявка на победу: {NATION_BY_ID[view.victoryClaims[0]!.nation as NationId]?.name} ({view.victoryClaims[0]!.kind}) — {view.victoryClaims[0]!.cityName}
+            </span>
+          </div>
+        )}
+      </div>
 
       <div className="hud-layer">
         {/* TOP-LEFT: Nation Crest, Economy & Research */}
         <div className="hud-top-left">
           <div className="hud-panel hud-resource-bar">
-            <button className="hud-nation-btn" onClick={() => setModal('empire')} title="Обзор державы">
-              {nationDef && <NationCrest nation={nationDef.id} color={nationDef.color} size={20} />}
+            <button className="hud-nation-btn" style={{ ['--crest' as string]: armyColors(nationDef).fill }} onClick={() => setModal('empire')} title="Обзор державы">
+              {nationDef && <NationCrest nation={nationDef.id} color="#fff7e1" size={27} />}
               <span>{nationDef?.name}</span>
             </button>
-            <div className="hud-sep" />
             <button className="hud-stat gold tabular" onClick={() => setModal('empire')} title="Казна и прирост">
-              <Icon name="gold" size={14} />
+              <Icon name="gold" size={19} />
               <span>{Math.floor(view.self.gold)}</span>
               <span className={`hud-stat-delta ${view.self.goldPerTurn < 0 ? 'neg' : ''}`}>
                 {view.self.goldPerTurn >= 0 ? `+${view.self.goldPerTurn}` : view.self.goldPerTurn}
               </span>
             </button>
-            <div className="hud-sep" />
             <button className="hud-stat science tabular" onClick={() => setModal('tech')} title="Наука за ход">
-              <Icon name="science" size={14} />
+              <Icon name="science" size={19} />
               <span>+{view.self.sciencePerTurn}</span>
             </button>
-            <div className="hud-sep" />
             <button className="hud-stat culture tabular" onClick={() => setModal('policy')} title="Культура за ход">
-              <Icon name="culture" size={14} />
+              <Icon name="culture" size={19} />
               <span>+{view.self.culturePerTurn}</span>
             </button>
-            <div className="hud-sep" />
+
             <button
               className={`hud-stat tabular ${view.self.happiness >= 0 ? 'ok' : 'danger'}`}
               onClick={() => setModal('empire')}
               title="Счастье державы"
             >
-              <Icon name={view.self.happiness >= 0 ? 'happy' : 'unhappy'} size={14} />
+              <Icon name={view.self.happiness >= 0 ? 'happy' : 'unhappy'} size={19} />
               <span>{view.self.happiness >= 0 ? `+${view.self.happiness}` : view.self.happiness}</span>
             </button>
-            <div className="hud-sep" />
+
             <button
               className={`hud-stat tabular golden-age-pill ${view.self.goldenAgeTurns > 0 ? 'active' : ''}`}
               onClick={() => setModal('empire')}
@@ -1379,7 +1385,7 @@ export function App() {
                   : `Очки Золотого века: ${Math.floor(view.self.goldenAgePoints)}/${view.self.goldenAgeNeeded}`
               }
             >
-              <Icon name="goldenAge" size={14} />
+              <Icon name="goldenAge" size={19} />
               <span>
                 {view.self.goldenAgeTurns > 0
                   ? `ЗВ: ${view.self.goldenAgeTurns}х`
@@ -1390,16 +1396,24 @@ export function App() {
 
           <button className="hud-panel hud-research-pill" onClick={() => setModal('tech')} title="Выбрать технологию">
             <Icon name="science" size={14} style={{ color: 'var(--science-bright)' }} />
-            <span style={{ whiteSpace: 'nowrap' }}>
-              {curTech ? `${curTech.name}${curTechTurns ? ` · ${curTechTurns} х.` : ''}` : 'Выбрать технологию'}
-            </span>
-            <div className="research-progress">
+            <span>{curTech?.name ?? 'Выбрать технологию'}</span>
+            {curTechTurns && <span className="research-time">{curTechTurns} х.</span>}
+            <div className="research-progress" title={`${curTechPct}%`}>
               <div style={{ width: `${curTechPct}%` }} />
             </div>
           </button>
         </div>
 
-        {/* TOP-RIGHT: Icon Navigation + Notification Bell */}
+        <div className="hud-panel turn-status tabular" title={formatGameYear(view.turn, view.maxTurns)}>
+          <span>Ход {view.turn}<span className="turn-limit"> / {view.maxTurns}</span></span>
+          <span className={`br-timer ${remSec <= 15 && !view.paused ? 'warn' : ''}`} role="timer">
+            <Icon name="timer" size={18} />{view.paused ? 'Пауза' : mm + ':' + ss}
+          </span>
+          <span className="turn-count" title="Державы, завершившие ход">
+            <Icon name="users" size={17} />{readyCount}/{aliveCount}
+          </span>
+        </div>
+
         <div className="hud-panel hud-top-right">
           <button
             className={`hud-nav-btn ${journalOpen ? 'active' : ''}`}
@@ -1620,13 +1634,16 @@ export function App() {
           </aside>
         )}
 
-        {/* BOTTOM-LEFT: Context Panel + Combat Forecast */}
-        <div className="hud-bottom-left">
+        <div className="command-dock">
           {forecast ? (
             <BattlePanel forecast={forecast} pinned={!!currentPin} stale={stalePin} canRefresh={!!latest}
               busy={battleBusy} confirmWar={warPromptSeat === forecast.targetOwner}
               locked={!connected ? 'Ждём связи' : view.self.ready ? 'Отмените готовность' : view.paused ? 'Пауза' : ''}
-              nation={NATION_BY_ID[view.seats.find(s => s.id === forecast.targetOwner)?.nation as NationId]?.name ?? ''}
+              attackerNation={nationDef} targetNation={targetNation}
+              attackerMaxHp={forecast.attackerKind === 'city' ? selectedCity?.maxHp : undefined}
+              targetMaxHp={forecast.targetKind === 'city' ? tileMap.get(tileKey(forecast.q, forecast.r))?.city?.maxHp : undefined}
+              attackerType={selectedUnit?.type}
+              targetType={view.units.find(u => u.id === forecast.targetId)?.type}
               onCancel={cancelBattle}
               onAttack={() => issueAttack(forecast)}
               onRefresh={() => { setPin(latest); setWarPromptSeat(null); }}
@@ -1640,7 +1657,8 @@ export function App() {
                 <button
                   className="ctx-portrait"
                   style={{
-                    borderColor: NATION_BY_ID[view.seats.find((s) => s.id === selectedUnit.owner)?.nation as NationId]?.color,
+                    background: selectedColors?.fill,
+                    color: selectedColors?.ink,
                   }}
                   title="Центрировать на отряде (Space)"
                   onClick={() => jumpToCoord([selectedUnit.q, selectedUnit.r], '#dfc282')}
@@ -1978,7 +1996,7 @@ export function App() {
                     style={{ width: '100%', minHeight: 38, fontSize: 13.5, fontWeight: 700, justifyContent: 'center' }}
                     onClick={() => setModal('city')}
                   >
-                    <Icon name="production" size={14} /> Открыть стройку / Купить
+                    <Icon name="production" size={14} /> Строительство и покупка
                   </button>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <select
@@ -2300,7 +2318,7 @@ export function App() {
               </button>
             ) : !view.self.currentTech ? (
               <button className="hud-panel smart-action-btn" onClick={() => setModal('tech')}>
-                <Icon name="science" size={14} /> Выбрать науку
+                <Icon name="science" size={19} /> Выбрать науку
               </button>
             ) : view.self.promotionsReadyCount > 0 ? (
               <button className="hud-panel smart-action-btn gold" onClick={jumpToPromotableUnit}>
@@ -2308,7 +2326,7 @@ export function App() {
               </button>
             ) : canBuyPolicy ? (
               <button className="hud-panel smart-action-btn gold" onClick={() => setModal('policy')}>
-                <Icon name="culture" size={14} /> Выбрать черту
+                <Icon name="culture" size={19} /> Выбрать черту
               </button>
             ) : view.self.freeUnitsCount > 0 ? (
               <button className="hud-panel smart-action-btn" onClick={() => cycleFreeUnit()}>
@@ -2317,60 +2335,41 @@ export function App() {
             ) : null
           )}
 
-          <div className="hud-panel hud-bottom-right">
-            <div className="br-top tabular">
-              <span>
-                <strong>Ход {view.turn}/{view.maxTurns}</strong>
-                <span className="ctx-sub" style={{ fontSize: 11, marginLeft: 5 }}>
-                  {formatGameYear(view.turn, view.maxTurns)}
-                </span>
-              </span>
-              <span className={`br-timer ${remSec <= 15 ? 'warn' : ''}`}>
-                {view.paused ? 'ПАУЗА' : (
-                  <>
-                    <Icon name="timer" size={12} /> {mm}:{ss}
-                  </>
-                )}
-              </span>
-            </div>
-            <div className="br-mid">
-              <span className="ctx-stat-chip ctx-sub tabular">
-                <Icon name="users" size={13} /> {readyCount}/{aliveCount}
-              </span>
-              <button
-                className={`br-ready-btn ${view.self.ready ? 'active' : ''}`}
-                disabled={!connected || battleBusy || view.phase !== 'active' || !view.self.alive}
-                onClick={() => {
-                  sfx.click();
-                  sendCommand({ type: 'READY', value: !view.self.ready });
-                }}
-              >
-                {view.self.ready ? 'Отменить готовность' : 'Завершить ход'}
-              </button>
-            </div>
-            <div className="br-map-row">
-              <Minimap
-                view={view}
-                camera={camera}
-                viewportW={viewportSize.w}
-                viewportH={viewportSize.h}
-                onJump={(x, y) => panToWorld(x, y, 220)}
-              />
-              <div className="br-map-tools">
-                <button className="br-tool-btn" title="Приблизить" aria-label="Приблизить" onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(2.1, c.zoom * 1.2) }))}>
-                  <Icon name="plus" size={13} />
-                </button>
-                <button className="br-tool-btn" title="Отдалить" aria-label="Отдалить" onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.45, c.zoom / 1.2) }))}>
-                  <Icon name="minus" size={13} />
-                </button>
-                <button className={`br-tool-btn ${layers.resources ? 'active' : ''}`} title="Слой ресурсов" aria-label="Слой ресурсов" onClick={() => setLayers((l) => ({ ...l, resources: !l.resources }))}>
-                  <Icon name="resource" size={13} />
-                </button>
-                <button className={`br-tool-btn ${layers.yields ? 'active' : ''}`} title="Доходы клеток" aria-label="Доходы клеток" onClick={() => setLayers((l) => ({ ...l, yields: !l.yields }))}>
-                  <Icon name="yields" size={13} />
-                </button>
-              </div>
-            </div>
+          <div className="hud-panel turn-end">
+            <button
+              className={`br-ready-btn ${view.self.ready ? 'active' : ''}`}
+              disabled={!connected || battleBusy || view.phase !== 'active' || !view.self.alive}
+              onClick={() => {
+                sfx.click();
+                sendCommand({ type: 'READY', value: !view.self.ready });
+              }}
+            >
+              {view.self.ready ? 'Отменить готовность' : <>Завершить ход{!currentPin && <kbd>Enter</kbd>}</>}
+            </button>
+          </div>
+        </div>
+
+        <div className="hud-panel minimap-dock">
+          <Minimap
+            view={view}
+            camera={camera}
+            viewportW={viewportSize.w}
+            viewportH={viewportSize.h}
+            onJump={(x, y) => panToWorld(x, y, 220)}
+          />
+          <div className="br-map-tools">
+            <button className="br-tool-btn" title="Приблизить" aria-label="Приблизить" onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(2.1, c.zoom * 1.2) }))}>
+              <Icon name="plus" size={13} />
+            </button>
+            <button className="br-tool-btn" title="Отдалить" aria-label="Отдалить" onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.45, c.zoom / 1.2) }))}>
+              <Icon name="minus" size={13} />
+            </button>
+            <button className={`br-tool-btn ${layers.resources ? 'active' : ''}`} title="Слой ресурсов" aria-label="Слой ресурсов" aria-pressed={layers.resources} onClick={() => setLayers((l) => ({ ...l, resources: !l.resources }))}>
+              <Icon name="resource" size={13} />
+            </button>
+            <button className={`br-tool-btn ${layers.yields ? 'active' : ''}`} title="Доходы клеток" aria-label="Доходы клеток" aria-pressed={layers.yields} onClick={() => setLayers((l) => ({ ...l, yields: !l.yields }))}>
+              <Icon name="yields" size={13} />
+            </button>
           </div>
         </div>
       </div>
