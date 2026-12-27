@@ -724,7 +724,7 @@ function triggerRuins(
   const roll = hashString(`${state.seed}:ruins:${tile.q}:${tile.r}:${seat.id}`) % 5;
   const nationName = NATION_BY_ID[seat.nation].name;
   const onlyMe = [seat.id];
-  if (roll === 0) {
+  if (roll === 0 || (roll === 4 && UNIT_TYPES[unit.type].civilian)) {
     seat.gold = floorCents(seat.gold + 50);
     events.push(pushFeed(state, 'wonder', `${nationName}: в древних руинах найден клад (+50 золота).`, [tile.q, tile.r], onlyMe));
   } else if (roll === 1) {
@@ -745,25 +745,24 @@ function triggerRuins(
       events.push(pushFeed(state, 'wonder', `${nationName}: в руинах найдено 40 золота.`, [tile.q, tile.r], onlyMe));
     }
   } else {
-    unit.xp += 10;
+    grantExperience(unit, 10);
     unit.hp = Math.min(100, unit.hp + 30);
-    checkUnitPromotion(unit);
     events.push(pushFeed(state, 'wonder', `Отряд ${nationName} получил опыт в руинах (+10 XP, +30 HP).`, [tile.q, tile.r], onlyMe));
   }
 }
 
-function checkUnitPromotion(unit: UnitState): void {
-  let level = unit.promotions.length + unit.promotionsReady;
-  while (level < PROMOTION_XP_THRESHOLDS.length && unit.xp >= PROMOTION_XP_THRESHOLDS[level]!) {
-    unit.promotionsReady += 1;
-    level += 1;
+// XP is cumulative. An instant heal leaves no permanent buff, but still
+// spends a milestone. Count only thresholds crossed by this award.
+function grantExperience(unit: UnitState, amount: number): void {
+  const previous = unit.xp;
+  unit.xp += amount;
+  for (const threshold of PROMOTION_XP_THRESHOLDS) {
+    if (previous < threshold && threshold <= unit.xp) unit.promotionsReady++;
   }
 }
 
 function awardUnitXp(unit: UnitState, amount: number): void {
-  if (UNIT_TYPES[unit.type].civilian) return;
-  unit.xp += amount;
-  checkUnitPromotion(unit);
+  if (!UNIT_TYPES[unit.type].civilian) grantExperience(unit, amount);
 }
 
 function advanceSeatEra(seat: SeatState): void {
@@ -1653,7 +1652,7 @@ export function applyCommand(
       if (!unit) return fail(state, currentSeat, command, 'NOT_FOUND', 'Отряд не найден');
       if (unit.owner !== actorId) return fail(state, currentSeat, command, 'NOT_OWNER', 'Чужой отряд');
       if (unit.revision !== command.revision) return fail(state, currentSeat, command, 'STALE', 'Отряд изменился');
-      if (unit.promotionsReady <= 0) return fail(state, currentSeat, command, 'REQUIREMENT_NOT_MET', 'Нет доступных повышений');
+      if (UNIT_TYPES[unit.type].civilian || unit.promotionsReady <= 0) return fail(state, currentSeat, command, 'REQUIREMENT_NOT_MET', 'Нет доступных повышений');
       const promoDef = PROMOTIONS[command.promotion];
       if (!promoDef) return fail(state, currentSeat, command, 'INVALID_COMMAND', 'Неизвестное повышение');
       unit.promotionsReady -= 1;

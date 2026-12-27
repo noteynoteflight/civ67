@@ -170,6 +170,33 @@ test('projectView hides fog tiles and enemy mobile units', () => {
   assert.equal(s2Units.length, 0, 'Enemy units in fog must never be leaked');
 });
 
+test('settler respects founding distance to a city outside vision without revealing it', () => {
+  const state = createMatch({
+    id:'settle', maxTurns:120, startTimeMs:1000,
+    seats:['rome','egypt'].map((nation,i)=>({id:'s'+i,displayName:nation,nation,controller:'bot'})),
+  }, 'ATLAS15');
+  const city = Object.values(state.cities).find(c=>c.owner==='s1');
+  const unit = Object.values(state.units).find(u=>u.owner==='s0');
+  state.units = {[unit.id]:unit};
+  const position = distance => {
+    const cell = Object.values(state.tiles).find(t=>!t.ownerCity && hexDist([city.q,city.r],[t.q,t.r])===distance);
+    cell.terrain = 'plains';
+    Object.assign(unit,{type:'settler',q:cell.q,r:cell.r});
+    const view = projectView(state,'s0',1000);
+    assert.ok(!view.tiles.some(t=>t.city?.id===city.id));
+    // No pending economy choices in this isolated movement decision.
+    view.cities = [];
+    Object.assign(view.self,{course:'expansion',currentTech:'writing',gold:0});
+    return view;
+  };
+  const blocked = position(3);
+  assert.notEqual(planBotAction(blocked,'builder',1).type,'FOUND');
+  assert.match(blocked.units[0].foundBlockedReason,/4/);
+  const legal = position(4);
+  assert.equal(legal.units[0].foundBlockedReason,undefined);
+  assert.equal(planBotAction(legal,'builder',2).type,'FOUND');
+});
+
 test('40-turn bot simulation runs cleanly to ended state', () => {
   let s = createMatch(
     {
@@ -231,6 +258,32 @@ test('120-turn default pacing and formatGameYear bounds', async () => {
   assert.equal(s.maxTurns, 120);
   const ruinsCount = Object.values(s.tiles).filter((t) => t.ruins).length;
   assert.ok(ruinsCount >= 6, `Expected at least 6 ancient ruins, got ${ruinsCount}`);
+});
+
+test('civilian explorers receive treasure instead of combat promotions from ruins', () => {
+  const state = createMatchFromContestFixture(contestFixture);
+  state.seed = 'XP0';
+  state.tiles['1,0'].ruins = true;
+  state.units.A.type = 'settler';
+  const before = state.seats.A.gold;
+  const result = applyCommand(state,'A',contestFixture.commands[0],contestFixture.nowMs);
+  assert.ok(result.receipt.ok);
+  assert.equal(result.state.units.A.promotionsReady,0);
+  assert.equal(result.state.units.A.xp,0);
+  assert.equal(result.state.seats.A.gold,before + 50);
+});
+
+test('ruin XP never restores a spent promotion and can unlock the next one', () => {
+  for (const [xp, ready] of [[10,0],[15,1],[100,0]]) {
+    const state = createMatchFromContestFixture(contestFixture);
+    state.seed = 'XP0'; // The reward at 1,0 for A is +10 XP.
+    state.tiles['1,0'].ruins = true;
+    state.units.A.xp = xp;
+    const result = applyCommand(state, 'A', contestFixture.commands[0], contestFixture.nowMs);
+    assert.ok(result.receipt.ok);
+    assert.equal(result.state.units.A.xp,xp+10);
+    assert.equal(result.state.units.A.promotionsReady,ready);
+  }
 });
 
 test('ancient ruins reward clears flag and grants bonus', () => {
@@ -299,6 +352,32 @@ test('fortify defense bonus (+20% / +40%), healing, and flanking (+10%/ally)', a
   assert.ok(closed.state.units.B.hp > 50, 'Fortified unit should heal on turn close');
   const f2 = computeCombatForecast(closed.state, closed.state.units.A1, 'unit', 'B', contestFixture.nowMs + 5000);
   assert.equal(f2.fortifyBonusPct, 40);
+});
+
+test('instant healing spends an XP milestone permanently, including the last one', () => {
+  for (const [before, expectedNext, banked] of [[10,25,0],[20,45,1],[70,100,0],[95,0,1],[100,0,0]]) {
+    const s = createMatchFromContestFixture({
+      ...contestFixture,
+      units: [
+        {id:'A',owner:'A',q:0,r:0,moves:2,revision:0,type:'warrior'},
+        {id:'B',owner:'B',q:1,r:0,moves:2,revision:0,type:'warrior'},
+      ],
+    });
+    s.relations['A|B'] = { status:'war',truceUntilTurn:0,openBordersUntilTurn:0,nonAggressionUntilTurn:0 };
+    Object.assign(s.units.A,{xp:before,hp:40,promotionsReady:1});
+    const healed = applyCommand(s,'A',{id:'heal',turn:1,type:'PROMOTE',unit:'A',revision:0,promotion:'instant_heal'},contestFixture.nowMs);
+    assert.ok(healed.receipt.ok);
+    assert.equal(healed.state.units.A.hp,90);
+    const battle = applyCommand(healed.state,'A',{
+      id:'after-heal',turn:1,type:'ATTACK',unit:'A',revision:healed.state.units.A.revision,
+      targetKind:'unit',targetId:'B',targetRevision:0,
+    },contestFixture.nowMs+100);
+    assert.ok(battle.receipt.ok);
+    assert.equal(battle.state.units.A.xp,before+5);
+    assert.equal(battle.state.units.A.promotionsReady,banked);
+    const view = projectView(battle.state,'A',contestFixture.nowMs+200);
+    assert.equal(view.units.find(u=>u.id==='A').nextPromoXp,expectedNext);
+  }
 });
 
 test('XP gain, promotion claim (assault/entrench/instant_heal), and ZoC stop', async () => {

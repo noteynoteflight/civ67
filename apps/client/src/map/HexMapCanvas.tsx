@@ -1881,7 +1881,10 @@ function Canvas2DHexMap({
         if (selUnit && selUnit.owner === v.mySeatId && selUnit.type === 'settler') {
           const centerCoord: Coord =
             hTile && reachableSet?.has(tileKey(hTile[0], hTile[1])) ? hTile : [selUnit.q, selUnit.r];
-          const info = previewSettleInfo(v, tileMap, centerCoord[0], centerCoord[1]);
+          // Only the current tile has an authoritative server verdict under fog.
+          const current = centerCoord[0] === selUnit.q && centerCoord[1] === selUnit.r;
+          const info = current ? { ok: !selUnit.foundBlockedReason } :
+            previewSettleInfo(v, tileMap, centerCoord[0], centerCoord[1]);
           for (const tile of v.tiles) {
             if (tile.state === 'hidden') continue;
             if (hexDist(centerCoord, [tile.q, tile.r]) <= 2) {
@@ -1891,21 +1894,24 @@ function Canvas2DHexMap({
               ctx.fill();
             }
           }
-          const cp = axialToPixel(centerCoord[0], centerCoord[1]);
-          ctx.fillStyle = 'rgba(14, 21, 26, 0.94)';
-          ctx.strokeStyle = info.ok ? '#5fa86b' : '#c85a53';
-          ctx.lineWidth = 1.5;
-          const badge = info.ok ? 'Основать город' : (info.reason ?? 'Нельзя');
-          ctx.font = `600 10px ${MAP_FONT}`;
-          const bw = Math.max(76, ctx.measureText(badge).width + 14);
-          ctx.beginPath();
-          ctx.roundRect(cp.x - bw / 2, cp.y - 34, bw, 17, 3);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = info.ok ? '#8ad194' : '#eb8a83';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(badge, cp.x, cp.y - 25.5);
+          // The current tile already has a status line in the settler panel.
+          if (!current) {
+            const cp = axialToPixel(centerCoord[0], centerCoord[1]);
+            ctx.fillStyle = 'rgba(14, 21, 26, 0.94)';
+            ctx.strokeStyle = info.ok ? '#5fa86b' : '#c85a53';
+            ctx.lineWidth = 1.5;
+            const badge = info.ok ? 'Основать город' : (info.reason ?? 'Нельзя');
+            ctx.font = `600 10px ${MAP_FONT}`;
+            const bw = Math.max(76, ctx.measureText(badge).width + 14);
+            ctx.beginPath();
+            ctx.roundRect(cp.x - bw / 2, cp.y - 34, bw, 17, 3);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = info.ok ? '#8ad194' : '#eb8a83';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(badge, cp.x, cp.y - 25.5);
+          }
         }
 
         // City ranged shot radius & pulsing target reticles

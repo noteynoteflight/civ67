@@ -108,12 +108,51 @@ test('Chrome: inspect safely, pin across a patch, attack by button and right cli
         await page.locator('.battle-panel[data-pinned=true]').waitFor({state:'hidden'});
         assert.ok(room.state.units[rival.id].hp<hp);
       }
+      const ready = page.locator('.br-ready-btn');
+      const waiting = page.locator('.br-ready-btn.active');
+      const interrupted = page.locator('.ready-interrupted');
+      await ready.click();
+      await waiting.waitFor();
+      await waiting.click();
+      await waiting.waitFor({state:'hidden'});
+      assert.equal(await interrupted.count(),0,'manual cancellation is quiet');
+      room.state.relations[relationKey(own.owner,rival.owner)].status='peace';
+      rooms.broadcastPatch(room);
+      await ready.click();
+      await waiting.waitFor();
+      rooms.applyCommandInternal(room,rival.owner,{type:'WAR',id:'declare',turn:1,targetSeat:seatId},Date.now());
+      assert.equal(room.state.seats[seatId].ready,false);
+      await interrupted.waitFor();
+      if (process.env.FRAMES) await page.screenshot({path:join(process.env.FRAMES,'reset-'+button+'.png')});
+      await page.keyboard.press('Enter');
+      await waiting.waitFor();
+      await interrupted.waitFor({state:'hidden'});
+      await waiting.click();
+      await waiting.waitFor({state:'hidden'});
+      await page.keyboard.press('Escape');
+      Object.assign(room.state.units[own.id],{type:'settler',moves:2});
+      rooms.broadcastPatch(room,[{kind:'system',id:'tech-complete',turn:1,text:'Технология изучена: «Письмо».'}]);
+      const card = page.locator('.celebration-card');
+      await card.waitFor();
+      assert.equal(await page.locator('.notif-medallion-row').filter({hasText:'Письмо'}).count(),0);
+      const opening = await card.boundingBox();
+      assert.ok(opening.x + opening.width < width/2,'opening leaves the map centre clear');
+      await page.mouse.click(width/2,height/2);
+      await page.locator('.found-blocked').waitFor();
+      assert.ok(await page.getByRole('button',{name:/Основать/}).isDisabled());
+      await page.keyboard.press('b');
+      await page.locator('.hud-toast').filter({hasText:'минимум 4'}).waitFor();
+      if (process.env.FRAMES) {
+        await page.waitForTimeout(300);
+        await page.screenshot({path:join(process.env.FRAMES,'settler-'+button+'.png')});
+      }
       // Model the top bar at the end of a long game at each HUD scale.
       room.state.turn = 135;
       Object.assign(room.state.seats[seatId], {nation:'germany',gold:12345,goldenAgePoints:111});
       rooms.broadcastPatch(room);
       await page.setViewportSize({width:1366,height:768});
       await page.locator('.turn-status').filter({hasText:'135'}).waitFor();
+      assert.equal(await card.count(),0);
       await page.locator('.hud-stat.gold').filter({hasText:'12345'}).waitFor();
       const resources = await page.locator('.hud-resource-bar').boundingBox();
       const timer = await page.locator('.turn-status').boundingBox();

@@ -2,6 +2,7 @@ import {
   BUILDING_BY_ID,
   DISCOUNTED_IMPROVEMENT_COST,
   IMPROVEMENT_COST,
+  MIN_CITY_DISTANCE,
   WONDERS,
   POLICY_BRANCHES,
   TECHS,
@@ -264,10 +265,10 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
     // Settler: found city if legal, else walk away from existing cities
     if (unit.type === 'settler') {
       const t = tileMap.get(tileKey(unit.q, unit.r));
-      const tooClose = allKnownCities.some((c) => hexDist([unit.q, unit.r], [c.q, c.r]) < 4);
+      const tooClose = allKnownCities.some((c) => hexDist([unit.q, unit.r], [c.q, c.r]) < MIN_CITY_DISTANCE);
       const settleable = t?.terrain && TERRAINS[t.terrain as TerrainId]?.settleable;
       const foreign = t?.ownerSeat && t.ownerSeat !== view.mySeatId;
-      if (settleable && !tooClose && !foreign) {
+      if (!unit.foundBlockedReason && settleable && !tooClose && !foreign) {
         return { id: cid('found'), turn: view.turn, type: 'FOUND', unit: unit.id, revision: unit.revision };
       }
       if (unit.moves <= 0) continue;
@@ -352,7 +353,7 @@ function settlementRoute(
       const step = distance ? first : xy;
       open.push({at:xy,first:step,distance:distance+1});
       if (!TERRAINS[t.terrain as TerrainId].settleable ||
-          cities.some(c => hexDist(xy,[c.q,c.r]) < 4)) continue;
+          cities.some(c => hexDist(xy,[c.q,c.r]) < MIN_CITY_DISTANCE)) continue;
       const fertility = HEX_DIRS.map(([x,y]) => {
         const cell = tiles.get(tileKey(xy[0]+x, xy[1]+y));
         if (!cell?.terrain || cell.ownerSeat) return 0;

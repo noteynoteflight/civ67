@@ -151,7 +151,7 @@ export function canFoundCityAt(state: MatchState, seatId: string, q: number, r: 
   if (enemyHere) return { ok: false, reason: 'Рядом враг' };
   for (const city of Object.values(state.cities)) {
     if (hexDist([q, r], [city.q, city.r]) < MIN_CITY_DISTANCE) {
-      return { ok: false, reason: `Ближе ${MIN_CITY_DISTANCE} к городу` };
+      return { ok: false, reason: `Между центрами городов нужно минимум ${MIN_CITY_DISTANCE} клетки` };
     }
   }
   return { ok: true };

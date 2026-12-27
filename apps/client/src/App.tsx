@@ -79,15 +79,6 @@ interface CelebrationItem {
   quote?: string;
 }
 
-interface TurnRibbonData {
-  turn: number;
-  year: string;
-  era: string;
-  gold: number;
-  science: number;
-  culture: number;
-}
-
 type JournalFilter = 'all' | 'combat' | 'city' | 'science' | 'diplomacy';
 
 const STORAGE_TOKEN = 'veka_session_token';
@@ -146,7 +137,8 @@ export function App() {
   const [focusPulse, setFocusPulse] = useState<MapPulse | null>(null);
   const [notifications, setNotifications] = useState<NotifItem[]>([]);
   const [celebration, setCelebration] = useState<CelebrationItem | null>(null);
-  const [turnRibbon, setTurnRibbon] = useState<TurnRibbonData | null>(null);
+  const [readyInterrupted, setReadyInterrupted] = useState(false);
+  const cancelReadyId = useRef<string | null>(null);
   const [journalOpen, setJournalOpen] = useState(false);
   const [journalFilter, setJournalFilter] = useState<JournalFilter>('all');
   const [dismissedIdleKeys, setDismissedIdleKeys] = useState<Set<string>>(() => new Set());
@@ -173,7 +165,6 @@ export function App() {
   const seenFeedIdsRef = useRef<Set<string>>(new Set());
   const journalOpenRef = useRef(false);
   const celebTimerRef = useRef<number | null>(null);
-  const ribbonTimerRef = useRef<number | null>(null);
   const camAnimRef = useRef<number | null>(null);
   const cameraRef = useRef(camera);
   const viewportRef = useRef(viewportSize);
@@ -190,7 +181,7 @@ export function App() {
   const showCelebration = useCallback((item: CelebrationItem) => {
     setCelebration(item);
     if (celebTimerRef.current) window.clearTimeout(celebTimerRef.current);
-    celebTimerRef.current = window.setTimeout(() => setCelebration((cur) => (cur?.id === item.id ? null : cur)), 9500);
+    celebTimerRef.current = window.setTimeout(() => setCelebration((cur) => (cur?.id === item.id ? null : cur)), 5000);
   }, []);
 
   useEffect(() => {
@@ -213,6 +204,7 @@ export function App() {
       return;
     }
 
+    let wasReady = false;
     const client = new VekaWsClient(
       token,
       (msg: ServerWsMessage) => {
@@ -226,8 +218,6 @@ export function App() {
             lastMatchIdRef.current = msg.view.matchId;
             seenFeedIdsRef.current.clear();
             setNotifications([]);
-            setCelebration(null);
-            setTurnRibbon(null);
             setUnreadCount(0);
             lastTurnRef.current = 0;
           }
@@ -236,7 +226,17 @@ export function App() {
           setViewReceivedAt(Date.now());
           setMySeatId(msg.view.mySeatId);
           setLobby(null);
-          if (msg.view.turn !== lastTurnRef.current || isNewMatch) {
+          const newTurn = isNewMatch || msg.view.turn !== lastTurnRef.current;
+          if (newTurn || msg.view.self.ready || !msg.view.self.alive || msg.view.phase !== 'active') {
+            setReadyInterrupted(false);
+          } else if (wasReady && !cancelReadyId.current) {
+            setReadyInterrupted(true);
+            sfx.notify();
+          }
+          if (newTurn || !msg.view.self.ready || msg.kind === 'SNAPSHOT') cancelReadyId.current = null;
+          wasReady = msg.view.self.ready;
+          if (newTurn) {
+            setCelebration(null);
             setPin(null);
             setWarPromptSeat(null);
             setAttackMode(false);
@@ -362,17 +362,6 @@ export function App() {
 
           if (lastTurnRef.current > 0 && msg.view.turn > lastTurnRef.current) {
             sfx.turn();
-            const rData: TurnRibbonData = {
-              turn: msg.view.turn,
-              year: formatGameYear(msg.view.turn, msg.view.maxTurns),
-              era: ERAS[msg.view.self.era as EraId]?.name ?? '',
-              gold: msg.view.self.goldPerTurn,
-              science: msg.view.self.sciencePerTurn,
-              culture: msg.view.self.culturePerTurn,
-            };
-            setTurnRibbon(rData);
-            if (ribbonTimerRef.current) window.clearTimeout(ribbonTimerRef.current);
-            ribbonTimerRef.current = window.setTimeout(() => setTurnRibbon((cur) => (cur?.turn === rData.turn ? null : cur)), 3800);
           }
           if (msg.view.phase === 'ended' && lastTurnRef.current > 0 && msg.view.result) {
             sfx.victory();
@@ -397,6 +386,7 @@ export function App() {
             }
           }
           if (!msg.receipt.ok) {
+            if (cancelReadyId.current === msg.receipt.id) cancelReadyId.current = null;
             sfx.error();
             showToast(msg.receipt.message ?? msg.receipt.error ?? 'Команда отклонена');
           }
@@ -444,7 +434,10 @@ export function App() {
         id: `c-${Date.now()}-${cmdCounterRef.current++}`,
         turn: view.turn,
       };
-      if (wsRef.current.send({ kind: 'COMMAND', command: cmd })) return cmd.id;
+      if (wsRef.current.send({ kind: 'COMMAND', command: cmd })) {
+        if (partial.type === 'READY' && !partial.value) cancelReadyId.current = cmd.id;
+        return cmd.id;
+      }
       showToast('Ждём восстановления связи');
     },
     [view, connected, showToast],
@@ -847,6 +840,10 @@ export function App() {
           if (!selectedUnit.autoExplore) cycleFreeUnit(selectedUnit.id);
         } else if (lower === 'b' && selectedUnit.type === 'settler') {
           e.preventDefault();
+          if (selectedUnit.foundBlockedReason) {
+            showToast(selectedUnit.foundBlockedReason);
+            return;
+          }
           sfx.found();
           sendCommand({ type: 'FOUND', unit: selectedUnit.id, revision: selectedUnit.revision });
         } else if (lower === 's' && selectedUnit.moves > 0) {
@@ -1208,7 +1205,8 @@ export function App() {
     return Array.from(map.entries()).sort((a, b) => b[0] - a[0]);
   })();
 
-  // Dynamic actionable Civ V medallions (always crisp and clear)
+  // Keep the persistent event accessible after the brief announcement fades.
+  const visibleNotifications = notifications.filter(n => n.id !== celebration?.id);
   const urgentMedallions: { id: string; cls: string; icon: IconName; label: string; onClick: () => void; dismissKey?: string }[] = [];
   if (view.phase === 'active' && view.self.alive) {
     // Course, research and available promotions already have a primary action.
@@ -1310,34 +1308,6 @@ export function App() {
       {view.self.goldenAgeTurns > 0 && <div className="golden-age-vignette" />}
       {!connected && <div className="disconnect-banner">Связь потеряна — переподключение...</div>}
       <div className="match-notices">
-        {turnRibbon && connected && (
-          <div className="turn-ribbon tabular">
-            <strong>Ход {turnRibbon.turn}</strong>
-            <span className="ctx-sub">{turnRibbon.year} · {turnRibbon.era}</span>
-            <span style={{ color: 'var(--gold-bright)' }}>{turnRibbon.gold >= 0 ? `+${turnRibbon.gold}` : turnRibbon.gold} зол.</span>
-            <span style={{ color: 'var(--science-bright)' }}>+{turnRibbon.science} нау.</span>
-            <span style={{ color: 'var(--culture-bright)' }}>+{turnRibbon.culture} кул.</span>
-          </div>
-        )}
-        {celebration && (
-          <div className={`celebration-card ${celebration.tone}`} role="status">
-            <div className="celebration-kicker">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Icon
-                  name={celebration.tone === 'natural' ? 'landmark' : celebration.tone === 'era' ? 'crown' : celebration.tone === 'wonder' ? 'wonder' : 'science'}
-                  size={14}
-                />
-                {celebration.kicker}
-              </span>
-              <button className="notif-dismiss" onClick={() => setCelebration(null)} aria-label="Скрыть">
-                <Icon name="close" size={14} />
-              </button>
-            </div>
-            <div className="celebration-title">{celebration.title}</div>
-            <div className="ctx-sub">{celebration.detail}</div>
-            {celebration.quote && <div className="celebration-quote">{celebration.quote}</div>}
-          </div>
-        )}
         {toast && <div className="hud-toast">{toast}</div>}
         {claimText && <div className="victory-banner"><Icon name="alert" size={14}/>{claimText}</div>}
       </div>
@@ -1401,9 +1371,30 @@ export function App() {
               <div style={{ width: `${curTechPct}%` }} />
             </div>
           </button>
+          {celebration && (
+            <div className={`celebration-card ${celebration.tone}`} role="status">
+              <div className="celebration-kicker">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Icon
+                    name={celebration.tone === 'natural' ? 'landmark' : celebration.tone === 'era' ? 'crown' : celebration.tone === 'wonder' ? 'wonder' : 'science'}
+                    size={14}
+                  />
+                  {celebration.kicker}
+                </span>
+                <button className="notif-dismiss" onClick={() => {
+                  setNotifications(items => items.filter(n => n.id !== celebration.id));
+                  setCelebration(null);
+                }} aria-label="Скрыть">
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+              <div className="celebration-title" title={celebration.quote}>{celebration.title}</div>
+              <div className="ctx-sub">{celebration.detail}</div>
+            </div>
+          )}
         </div>
 
-        <div className="hud-panel turn-status tabular" title={formatGameYear(view.turn, view.maxTurns)}>
+        <div className="hud-panel turn-status tabular" title={[formatGameYear(view.turn, view.maxTurns), ERAS[view.self.era as EraId]?.name].filter(Boolean).join(' · ')}>
           <span>Ход {view.turn}<span className="turn-limit"> / {view.maxTurns}</span></span>
           <span className={`br-timer ${remSec <= 15 && !view.paused ? 'warn' : ''}`} role="timer">
             <Icon name="timer" size={18} />{view.paused ? 'Пауза' : mm + ':' + ss}
@@ -1500,19 +1491,19 @@ export function App() {
               </div>
             ))}
 
-            {notifications.length >= 2 && (
+            {visibleNotifications.length >= 2 && (
               <button
                 className="notif-clear-all"
                 onClick={() => {
                   sfx.click();
-                  setNotifications([]);
+                  setNotifications(items => items.filter(n => n.id === celebration?.id));
                 }}
               >
-                Скрыть все ({notifications.length})
+                Скрыть все ({visibleNotifications.length})
               </button>
             )}
 
-            {notifications.map((n) => {
+            {visibleNotifications.map((n) => {
               const cat = notifCategory(n.kind, n.text);
               return (
                 <div
@@ -1779,6 +1770,9 @@ export function App() {
               </div>
               {selectedUnit.owner === view.mySeatId && !attackMode && selectedUnit.moves > 0 && !view.self.ready &&
                 <div className="command-guide"><kbd>ПКМ</kbd> идти{!selectedUnit.civilian && ' или атаковать'} · <kbd>ЛКМ</kbd> {selectedUnit.civilian ? 'выбор' : 'прогноз боя'}</div>}
+              {selectedUnit.foundBlockedReason && (
+                <div className="found-blocked">{selectedUnit.foundBlockedReason}</div>
+              )}
               {selectedUnit.owner === view.mySeatId && attackMode && (
                 <div className="ctx-sub" style={{ color: 'var(--danger-bright)', fontSize: 14 }}>
                   ЛКМ — прогноз · ПКМ — удар · Esc — отмена
@@ -1828,7 +1822,8 @@ export function App() {
                   {selectedUnit.type === 'settler' && (
                     <button
                       className="btn btn-xs primary"
-                      title="Горячая клавиша: B"
+                      disabled={!!selectedUnit.foundBlockedReason || view.self.ready}
+                      title={selectedUnit.foundBlockedReason ?? 'Горячая клавиша: B'}
                       onClick={() => {
                         sfx.found();
                         sendCommand({ type: 'FOUND', unit: selectedUnit.id, revision: selectedUnit.revision });
@@ -2340,6 +2335,11 @@ export function App() {
           )}
 
           <div className="hud-panel turn-end">
+            {readyInterrupted && (
+              <div className="ready-interrupted" role="alert">
+                <Icon name="alert" size={16} /> Готовность снята
+              </div>
+            )}
             <button
               className={`br-ready-btn ${view.self.ready ? 'active' : ''}`}
               disabled={!connected || battleBusy || view.phase !== 'active' || !view.self.alive}
@@ -2410,7 +2410,7 @@ export function App() {
       {/* Match Results Screen */}
       {view.phase === 'ended' && view.result && (
         <div className="modal-backdrop">
-          <div className="modal-box">
+          <div className="modal-box" role="dialog" aria-label="Итоги партии">
             <div className="modal-header">
               <h2>
                 <Icon name="trophy" size={20} /> Итоги партии · {victories[view.result.reason]}
@@ -2421,20 +2421,22 @@ export function App() {
               <div className="serif" style={{ fontSize: 22, fontWeight: 700, color: 'var(--gold-bright)' }}>
                 Победитель: {view.result.winners.map((id) => NATION_BY_ID[view.seats.find((s) => s.id === id)?.nation as NationId]?.name ?? id).join(', ')}
               </div>
-              <table className="data-table">
+              <table className="data-table final-scores">
+                <caption>Очки по категориям · Ход {view.turn} из {view.maxTurns}</caption>
                 <thead>
-                  <tr><th>Держава</th><th>Жители</th><th>Города</th><th>Наука</th><th>Черты</th><th>Чудеса</th><th>Столицы</th><th>Итог</th></tr>
+                  <tr><th>Держава</th><th>Жители</th><th>Города</th><th>Наука</th><th>Черты</th><th>Чудеса</th><th>Столицы</th><th>Великие люди</th><th>Итог</th></tr>
                 </thead>
                 <tbody>
                   {view.result.scores.map((sc) => (
-                    <tr key={sc.seatId}>
-                      <td><strong>{NATION_BY_ID[sc.nation as NationId]?.name}</strong></td>
+                    <tr key={sc.seatId} data-self={sc.seatId === view.mySeatId}>
+                      <td><strong>{NATION_BY_ID[sc.nation as NationId]?.name}</strong>{sc.seatId === view.mySeatId && ' · вы'}</td>
                       <td className="tabular">{sc.population}</td>
                       <td className="tabular">{sc.cities}</td>
                       <td className="tabular">{sc.techs}</td>
                       <td className="tabular">{sc.policies}</td>
                       <td className="tabular">{sc.wonders}</td>
                       <td className="tabular">{sc.foreignCapitals}</td>
+                      <td className="tabular">{sc.greatPeople}</td>
                       <td className="tabular"><strong>{sc.total}</strong></td>
                     </tr>
                   ))}

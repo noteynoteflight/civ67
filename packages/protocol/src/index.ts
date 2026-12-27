@@ -362,6 +362,8 @@ export interface UnitView {
   autoExplore: boolean;
   xp: number;
   nextPromoXp: number;
+  /** Local legality only, for your own settler's current tile. */
+  foundBlockedReason?: string;
   promotionsReady: number;
   promotions: string[];
   embarked: boolean;

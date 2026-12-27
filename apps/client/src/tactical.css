@@ -108,6 +108,12 @@
 .hud-br-stack .tile-tooltip { width:252px; padding:10px 12px; line-height:1.4; }
 .smart-action-btn, .turn-end { width:212px; justify-content:center; }
 .turn-end { padding:6px; }
+.turn-end:has(.ready-interrupted) { border-color:var(--gold-bright); }
+.found-blocked { color:var(--gold-bright); font-size:14px; line-height:1.35; }
+.ready-interrupted {
+  display:flex; align-items:center; justify-content:center; gap:6px;
+  padding:3px 0 9px; color:var(--gold-bright); font-size:14px; font-weight:600;
+}
 .br-ready-btn, .battle-attack {
   display:flex; align-items:center; justify-content:center; gap:8px; width:100%;
   font-size:15px; font-weight:600; min-height:40px; border:0; border-radius:6px;
@@ -148,10 +154,9 @@
   width:min(510px, 46vw);
 }
 .match-notices > * { max-width:100%; }
-.match-notices .turn-ribbon { flex-wrap:wrap; justify-content:center; }
-.tactical :is(.turn-ribbon,.celebration-card,.hud-toast) { background:var(--hud-bg); border-color:var(--hud-edge); border-radius:9px; }
+.tactical :is(.celebration-card,.hud-toast) { background:var(--hud-bg); border-color:var(--hud-edge); border-radius:9px; }
 .tactical .journal-drawer { top:var(--top-offset); right:var(--gutter); max-height:calc(100vh - var(--top-offset) - 160px); }
-.tactical .turn-ribbon strong, .hud-layer .ctx-title { font-family:var(--font-sans); font-weight:600; }
+.hud-layer .ctx-title { font-family:var(--font-sans); font-weight:600; }
 .command-dock .hud-context-card { max-height:calc(64vh / var(--hud-scale)); overflow:auto; scrollbar-width:thin; }
 .command-dock .btn.gold { background:var(--gold-bright); color:#2a2215; text-shadow:none; box-shadow:none; border:0; border-radius:6px; }
 .command-dock .btn.gold:enabled:hover { background:#ffe0a4; }

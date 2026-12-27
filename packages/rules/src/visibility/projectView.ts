@@ -16,7 +16,7 @@ import type {
   TileView,
   UnitView,
 } from '@veka/protocol';
-import { computeCombatForecast, findCombatUnitAt, getCityStrength, getUnitMaxMoves } from '../combat/combat.js';
+import { canFoundCityAt, computeCombatForecast, findCombatUnitAt, getCityStrength, getUnitMaxMoves } from '../combat/combat.js';
 import {
   computeCityYields,
   computeSeatTotals,
@@ -170,9 +170,11 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
     const stats = getUnitStats(u.type, ownerSeat.nation);
     const cooldownLeftMs =
       u.lastAttackAt > 0 ? Math.max(0, u.lastAttackAt + ATTACK_COOLDOWN_MS - nowMs) : 0;
-    const promoLevel = u.promotions.length + u.promotionsReady;
-    const nextPromoXp = PROMOTION_XP_THRESHOLDS[promoLevel] ?? PROMOTION_XP_THRESHOLDS[PROMOTION_XP_THRESHOLDS.length - 1]!;
+    const nextPromoXp = PROMOTION_XP_THRESHOLDS.find(threshold => threshold > u.xp) ?? 0;
+    const foundBlockedReason = u.type === 'settler' && u.owner === seatId
+      ? canFoundCityAt(state, seatId, u.q, u.r).reason : undefined;
     units.push({
+      ...(foundBlockedReason ? { foundBlockedReason } : {}),
       id: u.id,
       owner: u.owner,
       type: u.type,
@@ -195,7 +197,7 @@ export function projectView(state: MatchState, seatId: string, nowMs = state.dea
       autoExplore: u.autoExplore,
       xp: u.xp,
       nextPromoXp,
-      promotionsReady: u.owner === seatId ? u.promotionsReady : 0,
+      promotionsReady: u.owner === seatId && !stats.civilian ? u.promotionsReady : 0,
       promotions: u.promotions.slice(),
       embarked: u.embarked,
       lastAttackAt: u.lastAttackAt,
