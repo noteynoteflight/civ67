@@ -4,6 +4,7 @@ import './fonts.css';
 import './styles.css';
 import './atlas.css';
 import './tactical.css';
+import './windows.css';
 import { App } from './App';
 
 createRoot(document.getElementById('root')!).render(

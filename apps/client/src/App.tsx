@@ -1141,16 +1141,22 @@ export function App() {
   // Waiting for initial snapshot
   if (!view) {
     return (
-      <div className="lobby-screen">
-        <div className="lobby-card" style={{ maxWidth: 360, textAlign: 'center', alignItems: 'center' }}>
-          <h2 className="serif" style={{ fontSize: 26, color: 'var(--gold-bright)' }}>Подготовка карты...</h2>
+      <div className="atlas-page">
+        <div className="atlas-spread session-pending">
+          <Icon name="compass" size={40}/>
+          <h2 role="status">Подготовка карты…</h2>
           <button className="btn danger" onClick={leaveRoom}>Сбросить сессию</button>
         </div>
       </div>
     );
   }
 
-  // --- SCREEN 3: Active Match + Brass Atlas HUD ---
+  // Match and result screens
+  const victories = {science:'Наука', culture:'Культура', conquest:'Завоевание', elimination:'Последняя держава', score:'По очкам'};
+  const claim = view.phase !== 'ended' ? view.victoryClaims[0] : undefined;
+  const claimText = claim
+    ? `Заявка на победу · ${NATION_BY_ID[claim.nation as NationId]?.name} · ${victories[claim.kind]} · ${claim.cityName}`
+    : '';
   const nationDef = NATION_BY_ID[view.self.nation as NationId];
   const curTech = view.self.currentTech ? TECH_BY_ID[view.self.currentTech as TechId] : null;
   const curTechProg = view.self.currentTech
@@ -1333,14 +1339,7 @@ export function App() {
           </div>
         )}
         {toast && <div className="hud-toast">{toast}</div>}
-        {view.victoryClaims.length > 0 && view.phase !== 'ended' && (
-          <div className="victory-banner">
-            <Icon name="alert" size={14} />
-            <span>
-              Заявка на победу: {NATION_BY_ID[view.victoryClaims[0]!.nation as NationId]?.name} ({view.victoryClaims[0]!.kind}) — {view.victoryClaims[0]!.cityName}
-            </span>
-          </div>
-        )}
+        {claimText && <div className="victory-banner"><Icon name="alert" size={14}/>{claimText}</div>}
       </div>
 
       <div className="hud-layer">
@@ -1726,13 +1725,13 @@ export function App() {
                           <NationCrest nation={oNat.id} color="#faf4e6" size={14} />
                         </span>
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 12.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <div style={{ fontSize: 14, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             <span>{oNat.name}</span>
                             <span className="status-badge" style={oSeat.relation === 'war' ? { borderColor: 'var(--danger)', color: 'var(--danger-bright)' } : {}}>
                               {oSeat.relation === 'war' ? 'Война' : 'Мир'}
                             </span>
                           </div>
-                          <div className="ctx-sub" style={{ fontSize: 10.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <div className="ctx-sub" style={{ fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {oSeat.displayName} · {oNat.traitName}
                           </div>
                         </div>
@@ -1766,13 +1765,13 @@ export function App() {
                           }}
                         />
                       </div>
-                      <span className="ctx-sub tabular" style={{ fontSize: 11 }}>
+                      <span className="ctx-sub tabular" style={{ fontSize: 14 }}>
                         {selectedUnit.nextPromoXp > 0 ? `${selectedUnit.xp}/${selectedUnit.nextPromoXp} XP` : `${selectedUnit.xp} XP`}
                       </span>
                     </div>
                   )}
                   {selectedUnit.promotions.length > 0 && (
-                    <div className="ctx-sub" style={{ fontSize: 11, color: 'var(--gold-bright)', marginTop: 2 }}>
+                    <div className="ctx-sub" style={{ fontSize: 14, color: 'var(--gold-bright)', marginTop: 2 }}>
                       {selectedUnit.promotions.map((p) => PROMOTIONS[p as PromotionId]?.name ?? p).join(' · ')}
                     </div>
                   )}
@@ -1781,7 +1780,7 @@ export function App() {
               {selectedUnit.owner === view.mySeatId && !attackMode && selectedUnit.moves > 0 && !view.self.ready &&
                 <div className="command-guide"><kbd>ПКМ</kbd> идти{!selectedUnit.civilian && ' или атаковать'} · <kbd>ЛКМ</kbd> {selectedUnit.civilian ? 'выбор' : 'прогноз боя'}</div>}
               {selectedUnit.owner === view.mySeatId && attackMode && (
-                <div className="ctx-sub" style={{ color: 'var(--danger-bright)', fontSize: 11.5 }}>
+                <div className="ctx-sub" style={{ color: 'var(--danger-bright)', fontSize: 14 }}>
                   ЛКМ — прогноз · ПКМ — удар · Esc — отмена
                 </div>
               )}
@@ -1975,7 +1974,7 @@ export function App() {
                     </div>
                     <div className="ctx-stat-row tabular">
                       <span>Еда {selectedCity.netFood >= 0 ? '+' : ''}{selectedCity.netFood}</span>
-                      <span>Пр. +{selectedCity.netProduction}</span>
+                      <span>Производство +{selectedCity.netProduction}</span>
                       <span>HP {selectedCity.hp}/{selectedCity.maxHp}</span>
                       <span>Сила {selectedCity.strength}</span>
                     </div>
@@ -2001,7 +2000,7 @@ export function App() {
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <select
                       className="select"
-                      style={{ flex: 1, fontSize: 12.5, padding: '5px 30px 5px 9px' }}
+                      style={{ flex: 1, fontSize: 14, padding: '5px 30px 5px 9px' }}
                       value={selectedCity.profile}
                       onChange={(e) =>
                         sendCommand({ type: 'PROFILE', city: selectedCity.id, profile: e.target.value as CityProfileId })
@@ -2062,7 +2061,7 @@ export function App() {
                       {fc.originalCapitalOf && <span className="status-badge gold">Столица</span>}
                       {fc.hasWalls && <span className="status-badge">Стены</span>}
                     </div>
-                    <div className="ctx-sub" style={{ fontSize: 12, marginTop: 2 }}>
+                    <div className="ctx-sub" style={{ fontSize: 14, marginTop: 2 }}>
                       {oNat?.name ?? 'Чужая держава'} · {oSeat?.displayName ?? ''}
                       {oSeat?.relation === 'war' ? ' · Война' : ' · Мир'}
                     </div>
@@ -2079,8 +2078,8 @@ export function App() {
                 {oNat && (
                   <div className="faction-dossier-bar">
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--gold-bright)' }}>{oNat.traitName}</div>
-                      <div className="ctx-sub" style={{ fontSize: 11 }}>{oNat.traitDescription}</div>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--gold-bright)' }}>{oNat.traitName}</div>
+                      <div className="ctx-sub" style={{ fontSize: 14 }}>{oNat.traitDescription}</div>
                     </div>
                     <button className="btn btn-xs gold" onClick={() => setModal('diplomacy')}>
                       <Icon name="diplomacy" size={12} /> Дипломатия
@@ -2121,7 +2120,7 @@ export function App() {
                     )}
                   </div>
                   <div className="ctx-sub tabular">
-                    Еда {tDef?.food} · Пр. {tDef?.production} · Зол. {tDef?.gold}
+                    Еда {tDef?.food} · Производство {tDef?.production} · Золото {tDef?.gold}
                     {(tDef?.defenseBonus ?? 0) > 0
                       ? ` · Защ. +${Math.round((tDef?.defenseBonus ?? 0) * 100)}%`
                       : ''}
@@ -2148,10 +2147,10 @@ export function App() {
                       <NationCrest nation={ownerNat.id} color="#faf4e6" size={14} />
                     </span>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                      <div style={{ fontSize: 14, fontWeight: 700 }}>
                         {ownerNat.name} <span className="ctx-sub" style={{ fontWeight: 400 }}>({ownerSeat.relation === 'war' ? 'Война' : 'Мир'})</span>
                       </div>
-                      <div className="ctx-sub" style={{ fontSize: 11 }}>{ownerNat.traitName}</div>
+                      <div className="ctx-sub" style={{ fontSize: 14 }}>{ownerNat.traitName}</div>
                     </div>
                     <button className="btn btn-xs" onClick={() => setModal('diplomacy')}>
                       <Icon name="diplomacy" size={12} />
@@ -2250,6 +2249,7 @@ export function App() {
         <div className="hud-br-stack">
           {!forecast && hoveredTileObj && hoveredTileObj.terrain && hoveredTileObj.state !== 'hidden' && (() => {
             const nw = hoveredTileObj.naturalWonder ? NATURAL_WONDER_BY_ID[hoveredTileObj.naturalWonder as NaturalWonderId] : null;
+            const terrain = TERRAINS[hoveredTileObj.terrain as TerrainId];
             const hUnit = view.units.find((u) => u.q === hoveredTileObj.q && u.r === hoveredTileObj.r);
             const hUnitSeat = hUnit ? view.seats.find((s) => s.id === hUnit.owner) : null;
             const hUnitNation = hUnitSeat ? NATION_BY_ID[hUnitSeat.nation as NationId] : null;
@@ -2258,7 +2258,7 @@ export function App() {
             const hCityNation = hCitySeat ? NATION_BY_ID[hCitySeat.nation as NationId] : null;
             return (
               <div className="hud-panel tile-tooltip">
-                <div style={{ fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                <div style={{ fontWeight: 600, fontSize: 14, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                   <span>{TERRAINS[hoveredTileObj.terrain as TerrainId]?.name}</span>
                   {hoveredTileObj.resource ? <span className="ctx-sub">· {RESOURCES[hoveredTileObj.resource as ResourceId]?.name}</span> : null}
                   {hoveredTileObj.ruins ? (
@@ -2268,10 +2268,10 @@ export function App() {
                   ) : null}
                 </div>
                 {nw && (
-                  <div style={{ fontSize: 11.5, color: nw.color, display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                  <div style={{ fontSize: 14, color: nw.color, display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
                     <Icon name="landmark" size={12} />
                     <strong>{nw.name}</strong>
-                    <span className="ctx-sub tabular" style={{ fontSize: 10.5 }}>
+                    <span className="ctx-sub tabular" style={{ fontSize: 14 }}>
                       ({[
                         nw.food ? `+${nw.food} ед.` : '',
                         nw.production ? `+${nw.production} пр.` : '',
@@ -2283,24 +2283,28 @@ export function App() {
                     </span>
                   </div>
                 )}
-                <div className="ctx-sub tabular" style={{ fontSize: 11 }}>
-                  Еда {TERRAINS[hoveredTileObj.terrain as TerrainId]?.food} · Пр. {TERRAINS[hoveredTileObj.terrain as TerrainId]?.production} · Зол. {TERRAINS[hoveredTileObj.terrain as TerrainId]?.gold}
-                  {(TERRAINS[hoveredTileObj.terrain as TerrainId]?.defenseBonus ?? 0) > 0
-                    ? ` · Защ. +${Math.round((TERRAINS[hoveredTileObj.terrain as TerrainId]?.defenseBonus ?? 0) * 100)}%`
+                <div className="terrain-yields tabular">
+                  <span><Icon name="food" size={17}/>Еда {terrain.food}</span>
+                  <span><Icon name="production" size={17}/>Производство {terrain.production}</span>
+                  <span><Icon name="gold" size={17}/>Золото {terrain.gold}</span>
+                </div>
+                <div className="ctx-sub tabular">
+                  {(terrain.defenseBonus ?? 0) > 0
+                    ? `Защита +${Math.round((terrain.defenseBonus ?? 0) * 100)}%`
                     : ''}
                   {hoveredTileObj.rivers?.length ? ' · Река' : ''}
                   {hoveredTileObj.improvement ? ` · ${IMPROVEMENTS[hoveredTileObj.improvement as keyof typeof IMPROVEMENTS]?.name}` : ''}
                   {hoveredTileObj.road ? ' · Дорога' : ''}
                 </div>
                 {hCity && (
-                  <div className="ctx-sub tabular" style={{ fontSize: 11, marginTop: 3, paddingTop: 3, borderTop: '1px solid var(--brass-line)' }}>
+                  <div className="ctx-sub tabular" style={{ fontSize: 14, marginTop: 3, paddingTop: 3, borderTop: '1px solid var(--brass-line)' }}>
                     <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>{hCity.name}</span>
                     {' '}({hCityNation?.name}) · HP {hCity.hp}/{hCity.maxHp} · Сила {hCity.strength}
                     {hCity.owner !== view.mySeatId && hCitySeat ? ` · ${hCitySeat.relation === 'war' ? 'Война' : 'Мир'}` : ''}
                   </div>
                 )}
                 {hUnit && (
-                  <div className="ctx-sub tabular" style={{ fontSize: 11, marginTop: 2, paddingTop: hCity ? 0 : 3, borderTop: hCity ? 'none' : '1px solid var(--brass-line)' }}>
+                  <div className="ctx-sub tabular" style={{ fontSize: 14, marginTop: 2, paddingTop: hCity ? 0 : 3, borderTop: hCity ? 'none' : '1px solid var(--brass-line)' }}>
                     <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>{hUnit.displayName}</span>
                     {' '}({hUnitNation?.name}) · HP {hUnit.hp} · {hUnit.ranged > 0 ? `${hUnit.melee}/${hUnit.ranged}` : hUnit.melee}
                     {hUnit.fortified ? ` · +${hUnit.fortifiedTurns >= 2 ? 40 : 20}%` : ''}
@@ -2409,7 +2413,7 @@ export function App() {
           <div className="modal-box">
             <div className="modal-header">
               <h2>
-                <Icon name="trophy" size={20} /> Итоги партии ({view.result.reason})
+                <Icon name="trophy" size={20} /> Итоги партии · {victories[view.result.reason]}
               </h2>
               <button className="btn primary btn-xs" onClick={leaveRoom}>Новая игра</button>
             </div>
@@ -2442,7 +2446,10 @@ export function App() {
       )}
 
       <GameModals
-        modal={modal}
+        modal={view.phase === 'ended' || !view.self.alive ? null : modal}
+        clock={!connected ? 'Нет связи' : view.paused ? 'Пауза' : mm + ':' + ss}
+        urgent={!connected || (!view.paused && remSec <= 15)}
+        notice={[claimText, toast].filter(Boolean).join(' · ')}
         view={view}
         selectedCity={selectedCity}
         soundEnabled={soundEnabled}

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { WorldArt } from './WorldArt';
 import {
   BOT_DIFFICULTIES,
   MAP_SIZE_PRESETS,
@@ -55,6 +57,7 @@ function makeSeedCode(): string {
 }
 
 export function EntryFolioScreen(p: EntryProps) {
+  const [rules, setRules] = useState(false);
   const activeNation = NATION_BY_ID[p.pickedNation];
   const activeMapType = MAP_TYPES.find((m) => m.id === p.modifiers.mapType);
   const setMod = <K extends keyof GameModifiers>(k: K, v: GameModifiers[K]) => {
@@ -64,32 +67,25 @@ export function EntryFolioScreen(p: EntryProps) {
 
   return (
     <div className="atlas-page">
-      <svg className="atlas-compass-watermark" viewBox="0 0 240 240" aria-hidden="true">
-        <circle cx="120" cy="120" r="106" fill="none" stroke="currentColor" strokeWidth="1" />
-        <circle cx="120" cy="120" r="88" fill="none" stroke="currentColor" strokeWidth="0.7" strokeDasharray="3 5" />
-        <circle cx="120" cy="120" r="14" fill="none" stroke="currentColor" strokeWidth="1" />
-        <path d="M120 8 L131 109 L232 120 L131 131 L120 232 L109 131 L8 120 L109 109 Z" fill="none" stroke="currentColor" strokeWidth="1" />
-        <path d="M120 34 L126 114 L206 120 L126 126 L120 206 L114 126 L34 120 L114 114 Z" fill="currentColor" opacity="0.1" />
-      </svg>
-
       <div className="atlas-spread">
-        {/* LEFT FOLIO: Masthead, ruler name, 16 nations, spotlight dossier */}
         <section className="atlas-folio">
-          <header className="atlas-masthead">
-            <div className="atlas-title-row">
-              <h1>Века</h1>
-              <span className="atlas-edition">Одновременные ходы · 2–8 держав</span>
-            </div>
-            <p className="atlas-lead">
-              Выберите державу и проведите её через пять эпох.
-            </p>
+          <header className="atlas-title-row">
+            <h1>
+              <svg viewBox="0 0 48 52" width="42" height="46" aria-hidden="true">
+                <path fill="#99dfd0" d="M24 0 46 13V39L24 52 2 39V13Z"/>
+                <path fill="#102737" d="M6 35 18 14 25 27 31 19 43 36 24 47Z"/>
+                <path fill="#99dfd0" d="M18 21 23 31 18 28 13 31Z"/>
+                <circle cx="29" cy="12" r="4" fill="#102737"/>
+              </svg>Века
+            </h1>
+            <span className="atlas-edition">2–8 держав · Одновременные ходы</span>
           </header>
-
           <div className="atlas-row-inline">
             <label className="atlas-field" style={{ flex: 1 }}>
               <span>Имя правителя</span>
               <input
                 className="atlas-input"
+                autoComplete="nickname"
                 value={p.playerName}
                 onChange={(e) => p.setPlayerName(e.target.value)}
                 maxLength={24}
@@ -117,7 +113,7 @@ export function EntryFolioScreen(p: EntryProps) {
           </div>
 
           <div className="atlas-section-head">
-            <span>Держава ({NATIONS.length})</span>
+            <span>Ваша держава</span>
             <button
               type="button"
               className="atlas-link-btn"
@@ -163,13 +159,7 @@ export function EntryFolioScreen(p: EntryProps) {
                   <span className="atlas-dossier-trait">{activeNation.traitName}</span>
                 </div>
                 <div className="atlas-dossier-desc">{activeNation.traitDescription}</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap', fontSize: 11, color: 'var(--text-muted)' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                    <span style={{ width: 10, height: 10, borderRadius: 2, background: activeNation.color, border: '1px solid rgba(228, 220, 200, 0.35)' }} />
-                    <span style={{ width: 10, height: 10, borderRadius: 2, background: activeNation.secondaryColor, border: '1px solid rgba(228, 220, 200, 0.35)' }} />
-                  </span>
-                  <span>Города: {activeNation.capitalNames.slice(0, 4).join(', ')}</span>
-                </div>
+                <div className="atlas-capitals">{activeNation.capitalNames.slice(0, 4).join(' · ')}</div>
               </div>
             </div>
           )}
@@ -179,14 +169,14 @@ export function EntryFolioScreen(p: EntryProps) {
             <input
               className="atlas-input"
               style={{ width: 112 }}
-              placeholder="Комната"
+              aria-label="Код комнаты" placeholder="Комната"
               value={p.joinRoomId}
               onChange={(e) => p.setJoinRoomId(e.target.value.toUpperCase())}
             />
             <input
               className="atlas-input"
               style={{ flex: 1, minWidth: 120 }}
-              placeholder="Код приглашения"
+              aria-label="Код приглашения" placeholder="Код приглашения"
               value={p.joinInvite}
               onChange={(e) => p.setJoinInvite(e.target.value.toUpperCase())}
             />
@@ -196,10 +186,12 @@ export function EntryFolioScreen(p: EntryProps) {
           </div>
         </section>
 
-        {/* RIGHT FOLIO: Map generator, modifiers & primary CTAs */}
         <section className="atlas-folio atlas-folio-map">
           <div className="atlas-section-head">
-            <span>Мир и правила</span>
+            <div className="setup-tabs">
+              <button aria-pressed={!rules} onClick={()=>setRules(false)}>Карта</button>
+              <button aria-pressed={rules} onClick={()=>setRules(true)}>Правила</button>
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <input
                 className="atlas-input atlas-seed-input"
@@ -222,8 +214,9 @@ export function EntryFolioScreen(p: EntryProps) {
             </div>
           </div>
 
+          {!rules ? <>
+          <WorldArt kind={p.modifiers.mapType} flag={activeNation.color}/>
           <div className="atlas-field">
-            <span>Тип карты</span>
             <div className="atlas-maptype-grid">
               {MAP_TYPES.map((mt) => (
                 <button
@@ -252,6 +245,7 @@ export function EntryFolioScreen(p: EntryProps) {
             <div className="atlas-field" style={{ flex: 1 }}>
               <span>Соперники · боты <strong className="tabular">{p.botCount}</strong></span>
               <input
+                aria-label="Число соперников"
                 className="atlas-range"
                 type="range"
                 min={1}
@@ -264,17 +258,19 @@ export function EntryFolioScreen(p: EntryProps) {
               <span>Сложность ботов</span>
               <select
                 className="atlas-select"
+                aria-label="Сложность ботов"
                 value={p.modifiers.botDifficulty}
                 onChange={(e) => setMod('botDifficulty', e.target.value as GameModifiers['botDifficulty'])}
               >
                 {BOT_DIFFICULTIES.map((d) => (
-                  <option key={d.id} value={d.id}>{d.name} — {d.hint}</option>
+                  <option key={d.id} value={d.id}>{d.name}</option>
                 ))}
               </select>
             </div>
           </div>
 
-          <div className="atlas-mods-panel">
+          </> : <div className="atlas-mods-panel">
+            <h2>Параметры мира</h2>
             <div className="atlas-mods-row">
               <label className="atlas-field">
                 <span>Размер карты</span>
@@ -339,11 +335,15 @@ export function EntryFolioScreen(p: EntryProps) {
             <div className="atlas-checks">
               <label><input type="checkbox" checked={p.modifiers.ruinsEnabled} onChange={(e) => setMod('ruinsEnabled', e.target.checked)} /> Руины</label>
               <label><input type="checkbox" checked={p.modifiers.extraScout} onChange={(e) => setMod('extraScout', e.target.checked)} /> +1 разведчик</label>
+            </div>
+            <h2>Условия победы</h2>
+            <div className="atlas-checks">
               <label><input type="checkbox" checked={p.modifiers.victoryConquest} onChange={(e) => setMod('victoryConquest', e.target.checked)} /> Завоевание</label>
               <label><input type="checkbox" checked={p.modifiers.victoryScience} onChange={(e) => setMod('victoryScience', e.target.checked)} /> Наука</label>
               <label><input type="checkbox" checked={p.modifiers.victoryCulture} onChange={(e) => setMod('victoryCulture', e.target.checked)} /> Культура</label>
             </div>
-          </div>
+            <p className="atlas-dossier-desc">Если к концу партии никто не победит, выиграет держава с наибольшим числом очков.</p>
+          </div>}
 
           <div className="atlas-cta-row">
             <button
@@ -360,7 +360,7 @@ export function EntryFolioScreen(p: EntryProps) {
               disabled={p.busy}
               onClick={() => p.onCreateRoom(false)}
             >
-              Комната для друзей
+              <Icon name="users" size={18}/> Комната для друзей
             </button>
           </div>
 
@@ -415,11 +415,11 @@ export function CustomLobbyScreen(p: LobbyProps) {
   const mySeat = p.lobby.seats.find((s) => s.id === p.mySeatId);
 
   return (
-    <div className="atlas-page">
+    <div className="atlas-page lobby">
       <div className="atlas-spread">
         <section className="atlas-folio">
           <div className="atlas-title-row">
-            <h1 style={{ fontSize: 38 }}>Комната {p.lobby.roomId}</h1>
+            <h1>Комната {p.lobby.roomId}</h1>
             <span className="atlas-edition" style={{ color: p.connected ? 'var(--ok-bright)' : 'var(--amber)' }}>
               {p.connected ? 'В сети' : 'Подключение...'}
             </span>
@@ -429,7 +429,7 @@ export function CustomLobbyScreen(p: LobbyProps) {
             <span className="tabular">
               Приглашение: <strong>{p.inviteCode ?? '—'}</strong> · Зерно: <strong>{p.lobby.seed}</strong>
             </span>
-            <button type="button" className="atlas-btn secondary" style={{ minHeight: 30, padding: '3px 10px', fontSize: 12 }} onClick={p.onCopyLink}>
+            <button type="button" className="atlas-btn secondary" onClick={p.onCopyLink}>
               <Icon name="copy" size={12} /> Копировать ссылку
             </button>
           </div>
@@ -442,10 +442,10 @@ export function CustomLobbyScreen(p: LobbyProps) {
               {p.lobby.seats.map((s) => {
                 const nDef = NATION_BY_ID[s.nation as NationId];
                 return (
-                  <tr key={s.id}>
+                  <tr key={s.id} className={s.id===p.mySeatId ? 'self-seat' : undefined}>
                     <td>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        {s.displayName}
+                        {s.displayName}{s.id === p.mySeatId && ' (вы)'}
                         {s.id === p.lobby.hostSeatId && <Icon name="crown" size={13} style={{ color: 'var(--gold-bright)' }} />}
                       </span>
                     </td>
@@ -476,6 +476,7 @@ export function CustomLobbyScreen(p: LobbyProps) {
                 <button
                   key={n.id}
                   type="button"
+                  aria-pressed={mine}
                   disabled={takenByOther}
                   className={`atlas-nation-btn ${mine ? 'selected' : ''}`}
                   onClick={() => p.onSelectNation(n.id)}
@@ -507,6 +508,7 @@ export function CustomLobbyScreen(p: LobbyProps) {
             )}
           </div>
 
+          <WorldArt kind={mods.mapType} flag={NATION_BY_ID[mySeat?.nation as NationId]?.color ?? '#96dfcf'}/>
           {(() => {
             const mt = MAP_TYPES.find((m) => m.id === mods.mapType);
             return mt ? <div className="atlas-dossier-desc">{mt.description}</div> : null;
@@ -521,9 +523,13 @@ export function CustomLobbyScreen(p: LobbyProps) {
                     <button
                       key={mt.id}
                       type="button"
+                      aria-pressed={mods.mapType === mt.id}
                       className={`atlas-pill ${mods.mapType === mt.id ? 'active' : ''}`}
                       onClick={() => p.onConfig({ modifiers: { mapType: mt.id } })}
                     >
+                      <svg className="map-cut" viewBox="0 0 44 24" aria-hidden="true">
+                        <path d={reliefs[mt.id]} fill="currentColor" fillRule="evenodd"/>
+                      </svg>
                       {mt.name}
                     </button>
                   ))}

@@ -1648,25 +1648,25 @@ function Canvas2DHexMap({
 
           if (ly.yields && !lowDetail && !tile.city && tile.terrain && !tile.naturalWonder && !v.units.some((u) => u.q === tile.q && u.r === tile.r)) {
             const td = TERRAINS[tile.terrain as TerrainId];
-            const pillW = 38;
-            const pillH = 13;
+            const pillW = 48;
+            const pillH = 15;
             ctx.save();
             ctx.fillStyle = 'rgba(11, 18, 22, 0.84)';
             ctx.strokeStyle = 'rgba(196, 162, 98, 0.35)';
             ctx.lineWidth = 0.85;
             ctx.beginPath();
-            ctx.roundRect(x - pillW / 2, y + 11.5, pillW, pillH, 6.5);
+            ctx.roundRect(x - pillW / 2, y + 9, pillW, pillH, 5);
             ctx.fill();
             ctx.stroke();
-            ctx.font = `700 8.5px ${MAP_FONT}`;
+            ctx.font = `600 10px ${MAP_FONT}`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillStyle = '#7ad97e';
-            ctx.fillText(String(td.food), x - 11.5, y + 18.2);
+            ctx.fillText(String(td.food), x - 15, y + 16.5);
             ctx.fillStyle = '#e5a454';
-            ctx.fillText(String(td.production), x, y + 18.2);
+            ctx.fillText(String(td.production), x, y + 16.5);
             ctx.fillStyle = '#f2d374';
-            ctx.fillText(String(td.gold), x + 11.5, y + 18.2);
+            ctx.fillText(String(td.gold), x + 15, y + 16.5);
             ctx.restore();
           }
 
@@ -1706,13 +1706,14 @@ function Canvas2DHexMap({
               ctx.stroke();
               ctx.setLineDash([]);
               if (!lowDetail && v.self.gold >= buyCost) {
-                ctx.fillStyle = 'rgba(16, 24, 28, 0.88)';
-                ctx.fillRect(x - 13, y + 10, 26, 11);
-                ctx.fillStyle = '#dfc282';
-                ctx.font = `700 8.5px ${MAP_FONT}`;
+                const labelY = ly.yields ? -1 : 15.5;
+                ctx.fillStyle = '#0d1e2e';
+                ctx.fillRect(x - 16, y + labelY - 7.5, 32, 15);
+                ctx.fillStyle = '#ffda87';
+                ctx.font = `600 10px ${MAP_FONT}`;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(`${buyCost}$`, x, y + 15.5);
+                ctx.fillText(`${buyCost} з.`, x, y + labelY);
               }
               ctx.restore();
             }
@@ -2214,16 +2215,19 @@ function Canvas2DHexMap({
           }
 
           const isCap = Boolean(city.originalCapitalOf);
+          // Keep names readable at medium zoom. Drop the second line before
+          // labels become too dense to tell apart on the overview.
           const nameLabel = city.name;
-          ctx.font = `700 10px ${MAP_FONT}`;
+          const nameSize = Math.max(11, Math.min(14, 14 / cam.zoom));
+          ctx.font = `600 ${nameSize}px ${MAP_FONT}`;
           const nameW = ctx.measureText(nameLabel).width;
-          const subText = city.buildingName
+          const subText = cam.zoom >= 1.25 && city.buildingName
             ? `${city.buildingName} · ${city.buildingTurnsLeft ?? '?'} х.`
             : '';
-          ctx.font = `600 8.5px ${MAP_FONT}`;
+          ctx.font = `500 9.5px ${MAP_FONT}`;
           const subW = ctx.measureText(subText).width;
           const bannerW = Math.max(76, nameW + 32 + (isCap ? 9 : 0), subW + 12);
-          const bannerH = subText ? 28 : 18;
+          const bannerH = subText ? 31 : 21;
           const bx = x - bannerW / 2;
           const by = y + 14;
 
@@ -2255,7 +2259,7 @@ function Canvas2DHexMap({
           ctx.stroke();
 
           const popCx = bx + 10;
-          const popCy = by + (subText ? 10 : 9);
+          const popCy = by + 10.5;
           const badge = armyColors(nation);
           ctx.fillStyle = badge.fill;
           ctx.beginPath();
@@ -2268,31 +2272,31 @@ function Canvas2DHexMap({
           ctx.fillText(String(pop), popCx, popCy + .5);
 
           const textCenterX = x + 7 + (isCap ? 4 : 0);
-          if (isCap) drawVectorStar(ctx, textCenterX - nameW / 2 - 6, by + 8, 3.6, 1.8, '#e8c96b');
+          if (isCap) drawVectorStar(ctx, textCenterX - nameW / 2 - 6, by + 9, 3.6, 1.8, '#e8c96b');
           ctx.fillStyle = '#fff6e9';
-          ctx.font = `700 10px ${MAP_FONT}`;
-          ctx.fillText(nameLabel, textCenterX, by + 8);
+          ctx.font = `600 ${nameSize}px ${MAP_FONT}`;
+          ctx.fillText(nameLabel, textCenterX, by + 9);
 
           // Growth progress bar
           if (detail && detail.foodNeeded > 0) {
             const gp = Math.max(0, Math.min(1, detail.foodStored / detail.foodNeeded));
             ctx.fillStyle = '#090e10';
-            ctx.fillRect(bx + 22, by + 14, bannerW - 28, 1.2);
+            ctx.fillRect(bx + 22, by + 16, bannerW - 28, 1.2);
             ctx.fillStyle = '#6fd480';
-            ctx.fillRect(bx + 22, by + 14, (bannerW - 28) * gp, 1.2);
+            ctx.fillRect(bx + 22, by + 16, (bannerW - 28) * gp, 1.2);
           }
 
           if (subText) {
-            ctx.font = `600 8.5px ${MAP_FONT}`;
-            ctx.fillStyle = detail?.autoBuilding && !detail.queue.length ? '#d3d3bd' : '#f0d398';
-            ctx.fillText(subText, x, by + 21);
+            ctx.font = `500 9.5px ${MAP_FONT}`;
+            ctx.fillStyle = detail?.autoBuilding && !detail.queue.length ? '#d7e9f0' : '#ffda87';
+            ctx.fillText(subText, x, by + 23);
 
             if (detail?.queue[0]) {
               const bp = Math.max(0, Math.min(1, detail.queue[0].invested / Math.max(1, detail.queue[0].cost)));
               ctx.fillStyle = '#090e10';
-              ctx.fillRect(bx + 6, by + 25.5, bannerW - 12, 1.2);
+              ctx.fillRect(bx + 6, by + 28.5, bannerW - 12, 1.2);
               ctx.fillStyle = '#c7943e';
-              ctx.fillRect(bx + 6, by + 25.5, (bannerW - 12) * bp, 1.2);
+              ctx.fillRect(bx + 6, by + 28.5, (bannerW - 12) * bp, 1.2);
             }
           }
         }

@@ -6,7 +6,7 @@
   --hud-line: #ffffff20;
   --hud-hover: #233c4e;
   --hud-ink: #eef6f7;
-  --hud-muted: #a2b9c6;
+  --hud-muted: #bed2df;
   --hud-accent: #99dfd0;
   --top-offset: calc(var(--gutter) + 53px * var(--hud-scale));
 }
@@ -105,7 +105,7 @@
 .hud-sep { height:22px; width:1px; background:var(--hud-line); }
 .hud-layer :is(.hud-stat,.hud-nation-btn,.hud-nav-btn,.br-tool-btn,.battle-close,.hud-research-pill,.smart-action-btn):hover,
 .hud-nav-btn.active, .notif-medallion-row:hover { background:var(--hud-hover); color:white; }
-.hud-br-stack .tile-tooltip { width:226px; padding:10px 12px; line-height:1.4; }
+.hud-br-stack .tile-tooltip { width:252px; padding:10px 12px; line-height:1.4; }
 .smart-action-btn, .turn-end { width:212px; justify-content:center; }
 .turn-end { padding:6px; }
 .br-ready-btn, .battle-attack {
@@ -203,3 +203,9 @@
 [data-compact=true] .br-timer { padding-inline:8px; }
 [data-compact=true] .minimap-canvas { width:166px !important; height:91px !important; }
 [data-compact=true] .hud-br-stack .tile-tooltip { width:205px; }
+
+.terrain-yields { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:14px; margin-top:5px; }
+.terrain-yields span { display:flex; gap:4px; align-items:center; }
+.terrain-yields span:first-child svg { color:var(--ok-bright); }
+.terrain-yields span:nth-child(2) svg { color:#ffac85; }
+.terrain-yields span:last-child svg { color:var(--gold-bright); }
