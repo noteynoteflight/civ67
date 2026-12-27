@@ -1,4 +1,4 @@
-export const RULES_VERSION = 5 as const;
+export const RULES_VERSION = 6 as const;
 export const MAX_TURNS = 120 as const;
 export const TURN_PRESETS = [60, 90, MAX_TURNS, 160, 200] as const;
 export type Pace = { rulesVersion: number; maxTurns: number };
@@ -22,11 +22,20 @@ export function researchPrice(game: Pace, era: number, base: number, cities: num
   // normal turn and empire scales, without the additional long-game surcharge.
   const spaceTech = game.rulesVersion >= 5 && (tech === 'computing' || tech === 'rocketry');
   const lateGrowth = spaceTech ? 1 : 1 + Math.max(0, turnScale(game) - 1) * Math.min(era, 3) * 0.075;
+  // Standard campaigns leave little time for a second siege. On the longest
+  // preset, cap the two space discoveries at the 160-turn research scale.
+  if (game.rulesVersion >= 6) {
+    if (tech === 'mechanics' && game.maxTurns === MAX_TURNS) base *= 0.6;
+    if (spaceTech && game.maxTurns === 200) base *= 0.8;
+  }
   return pacedCost(game, base * eraMultiplier * lateGrowth * (1 + 0.12 * Math.max(0, cities - 4)));
 }
 
 export function orderPrice(game: Pace, kind: 'unit' | 'building' | 'project' | 'wonder', base: number, refId?: string): number {
-  if (game.rulesVersion < 4 && kind === 'project' && refId === 'world_fair') base = 195;
+  if (kind === 'project' && refId === 'world_fair') {
+    if (game.rulesVersion < 4) base = 195;
+    if (game.rulesVersion >= 6 && game.maxTurns === 160) base *= 1.12;
+  }
   if (game.rulesVersion < 3) return base;
   // More tactical opportunities on long maps, even as infrastructure slows down.
   if (kind === 'unit') return Math.round(base * (1 + (turnScale(game) - 1) * 0.75));
@@ -829,6 +838,10 @@ export const PROJECTS: readonly ProjectDef[] = [
 export const PROJECT_BY_ID: Record<ProjectId, ProjectDef> = Object.fromEntries(
   PROJECTS.map((p) => [p.id, p]),
 ) as Record<ProjectId, ProjectDef>;
+
+export function unitBaseMoves(game: Pace, unit: UnitTypeDef): number {
+  return unit.moves + (game.rulesVersion >= 6 && game.maxTurns === MAX_TURNS && unit.siege ? 1 : 0);
+}
 
 export interface UnitTypeDef {
   id: UnitTypeId;

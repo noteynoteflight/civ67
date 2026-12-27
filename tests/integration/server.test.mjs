@@ -6,24 +6,36 @@ import { buildServer } from '../../apps/server/dist/index.js';
 import { RoomManager } from '../../apps/server/dist/rooms/roomManager.js';
 import { projectView } from '../../packages/rules/dist/index.js';
 
-test('existing v4 and new v5 games keep their respective space costs on restart',async()=>{
+test('v2–v6 games keep space and fair costs on restart',async()=>{
   const {app,db,rooms}=await buildServer({host:'127.0.0.1',port:0,dbPath:':memory:'});
   let restored;
   try {
-    const create=()=>rooms.createRoom({quickStart:true,botCount:1,maxTurns:160,seed:'long-space'});
-    const old=create(), current=create();
-    const legacyRoom=rooms.rooms.get(old.roomId);
-    legacyRoom.state.rulesVersion=4;
-    rooms.applyCommandInternal(legacyRoom,old.seatId,{type:'COURSE',course:'tradition',id:'save-old',turn:1},Date.now());
+    const cases=[];
+    for(const [version,turns,space,fair] of [
+      [2,160,900,195],[3,160,3225,377],[4,160,3225,483],[5,160,3000,483],[6,160,3000,541],
+      [5,200,3750,604],[6,200,3000,604],
+    ]){
+      const {roomId,seatId}=rooms.createRoom({quickStart:true,botCount:1,maxTurns:turns,seed:'long-space'});
+      const room=rooms.rooms.get(roomId);
+      const state=room.state;
+      if(version<6) state.rulesVersion=version;
+      const city=Object.values(state.cities).find(c=>c.owner===seatId);
+      state.seats[seatId].techs.push('comms');
+      Object.assign(state.seats[seatId].policies,{art:3,exchange:3});
+      rooms.applyCommandInternal(room,seatId,{type:'QUEUE',id:'save-fair',turn:1,city:city.id,action:'add',
+        order:{kind:'project',refId:'world_fair'}},Date.now());
+      cases.push({roomId,seatId,version,turns,space,fair});
+    }
     rooms.close();
     restored=new RoomManager(db);
-    for(const [session,version,cost] of [[old,4,3225],[current,5,3000]]) {
-      const state=restored.rooms.get(session.roomId).state;
+    for(const {roomId,seatId,version,turns,space,fair} of cases) {
+      const state=restored.rooms.get(roomId).state;
       assert.equal(state.rulesVersion,version);
-      const view=projectView(state,session.seatId);
-      assert.equal(view.self.techCosts.rocketry,cost);
-      assert.equal(view.self.techCosts.computing,cost);
-      assert.equal(view.self.techCosts.comms,3225);
+      const view=projectView(state,seatId);
+      assert.equal(view.self.techCosts.rocketry,space);
+      assert.equal(view.self.techCosts.computing,space);
+      assert.equal(view.self.techCosts.comms,version===2?900:turns===160?3225:4313);
+      assert.equal(view.cities[0].queue[0].cost,fair);
     }
   } finally {
     restored?.close();
@@ -38,7 +50,7 @@ test('v3 rooms survive a manager restart with their original fair production cos
     const {roomId,seatId}=rooms.createRoom({quickStart:true,botCount:1,seed:'legacy-fair'});
     const room=rooms.rooms.get(roomId);
     const state=room.state;
-    assert.equal(state.rulesVersion,5);
+    assert.equal(state.rulesVersion,6);
     state.rulesVersion=3;
     const city=Object.values(state.cities).find(c=>c.owner===seatId);
     state.seats[seatId].techs.push('comms');

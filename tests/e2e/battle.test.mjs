@@ -36,6 +36,9 @@ test('Chrome: inspect safely, pin across a patch, attack by button and right cli
       rooms.broadcastPatch(room);
       await page.mouse.click(width/2,height/2);
       await page.locator('.command-guide').waitFor();
+      // The initial HUD can render before the WebSocket patch with the relocated rival.
+      const targets=page.locator('.ctx-actions button.danger');
+      await targets.filter({hasText:'Цели (1)'}).waitFor();
       const x=width/2+Math.sqrt(3)*38*Math.min(1.85,Math.max(1.3,height/495));
       const y=height/2;
       const checkLayout = async () => {
@@ -55,6 +58,7 @@ test('Chrome: inspect safely, pin across a patch, attack by button and right cli
       };
       if (button==='left') {
         await page.keyboard.press('q');
+        await targets.filter({hasText:'Отмена'}).waitFor();
         await page.mouse.click(x,y);
         const attack=page.getByRole('button',{name:'Атаковать',exact:true});
         await attack.waitFor();

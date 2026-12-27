@@ -12,9 +12,43 @@ const issue = (s,cmd) => applyCommand(s,'s0',{id:'c'+s.seats.s0.localSeq,turn:s.
 const own = s => projectView(s,'s0',11000);
 const capital = s => Object.values(s.cities).find(c=>c.owner==='s0');
 
-test('only new long games drop the extra late growth surcharge for the two space technologies',()=>{
+test('v6 changes siege timing only at 120 and preserves the movement of other troops',()=>{
+  for(const limit of [60,90,120,160,200]){
+    const state=match(limit), legacy=structuredClone(state);
+    legacy.rulesVersion=5;
+    assert.equal(own(state).self.techCosts.mechanics,limit===120?353:own(legacy).self.techCosts.mechanics);
+    assert.equal(own(state).self.techCosts.education,own(legacy).self.techCosts.education);
+    for(const game of [state,legacy]){
+      const unit=Object.values(game.units).find(u=>u.owner==='s0' && u.type==='warrior');
+      for(const type of ['catapult','artillery','warrior']){
+        unit.type=type;
+        const next=closeTurn(game,12000).state;
+        const moved=own(next).units.find(u=>u.id===unit.id);
+        assert.equal(moved.maxMoves,limit===120 && game===state && type!=='warrior'?3:2);
+        assert.equal(moved.moves,moved.maxMoves);
+      }
+    }
+  }
+});
+
+test('v6 adjusts the fair at 160 and space research at 200, keeping all module costs',()=>{
+  for(const limit of [60,90,120,160,180,200,250]){
+    const state=match(limit), old=structuredClone(state);
+    old.rulesVersion=5;
+    for(const tech of ['rocketry','computing','comms']){
+      assert.equal(own(state).self.techCosts[tech],limit===200 && tech!=='comms'?3000:own(old).self.techCosts[tech]);
+    }
+    for(const p of content.PROJECTS){
+      const price=s=>content.orderPrice(s,'project',p.cost,p.id);
+      assert.equal(price(state),limit===160 && p.id==='world_fair'?541:price(old));
+    }
+  }
+});
+
+test('v5 long games drop the extra late growth surcharge for the two space technologies',()=>{
   for (const limit of [60,90,120,160,200]) {
     const state=match(limit);
+    state.rulesVersion=5;
     const saved=structuredClone(state);
     saved.rulesVersion=4;
     for (const tech of ['rocketry','computing']) {
@@ -166,9 +200,10 @@ test('a conqueror holds a winning majority and artillery closes to spotting dist
   assert.equal(planBotAction(v,'conqueror',4).unit,foot.id);
 });
 
-test('world fair uses the new production budget only in fresh matches, other projects stay unchanged',()=>{
+test('world fair uses the v4 production budget in v5 saves, other projects stay unchanged',()=>{
   for (const turns of [120,160,200]) {
     const state=match(turns);
+    state.rulesVersion=5;
     const seat=state.seats.s0;
     seat.techs.push('comms');
     Object.assign(seat.policies,{art:3,exchange:3});

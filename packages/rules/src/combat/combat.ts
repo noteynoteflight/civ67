@@ -4,6 +4,7 @@ import {
   MIN_CITY_DISTANCE,
   TERRAINS,
   UNIT_TYPES,
+  unitBaseMoves,
   getUnitStats,
 } from '@veka/content';
 import type { CombatForecast, Coord } from '@veka/protocol';
@@ -14,7 +15,7 @@ import { computeVisibleSet, getRelation } from '../visibility/visibility.js';
 
 export function getUnitMaxMoves(state: MatchState, unit: UnitState): number {
   const seat = state.seats[unit.owner];
-  const base = UNIT_TYPES[unit.type].moves;
+  const base = unitBaseMoves(state, UNIT_TYPES[unit.type]);
   if (UNIT_TYPES[unit.type].naval && seat) {
     let bonus = 0;
     if (seat.nation === 'england') bonus += 1;

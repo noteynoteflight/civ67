@@ -79,6 +79,12 @@ test('Chrome: configure a world, visit the lobby and manage a city and research'
     assert.ok(await dialog.locator('.requirement').count() > 0);
     assert.equal(await dialog.locator('.city-build-card .primary:enabled').count(),0);
     await shot(game,'requirements');
+    await dialog.getByRole('button',{name:'Отряды',exact:true}).click();
+    const siege=dialog.locator('.city-build-card').filter({hasText:'Катапульта'});
+    assert.match(await siege.innerText(),/Ход 3/);
+    await siege.scrollIntoViewIfNeeded();
+    await shot(game,'siege');
+    await dialog.getByRole('button',{name:'Проекты',exact:true}).click();
     const fair=dialog.locator('.city-build-card').filter({hasText:'Всемирная выставка'});
     assert.match(await fair.innerText(),/363 пр\./);
     await fair.scrollIntoViewIfNeeded();

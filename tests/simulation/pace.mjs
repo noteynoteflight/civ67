@@ -13,6 +13,7 @@ export function simulate({seed, maxTurns, count = 2, swap = false, pair = false,
   let state = createMatch({ id:'benchmark', seats, startTimeMs:now, maxTurns, firstHalfSec:45, secondHalfSec:90, modifiers },seed);
   const players = seats.map(({id,nation},i) => ({
     id,nation,persona:pair ? ['researcher','diplomat'][(i + Number(swap))%2] : getBotPersona(seed,id),
+    discoveries:{}, projectOrders:{}, firstSiege:null, firstWar:null,
     embarkations:0, landings:0, cityAttacks:0, captures:0, capitalsTaken:[], era:[1], samples:[], course:null, project:null, university:null, secondCity:null,
   }));
   const rejected = {}, actions = {};
@@ -23,6 +24,8 @@ export function simulate({seed, maxTurns, count = 2, swap = false, pair = false,
       const s=state.seats[p.id];
       const cities=Object.values(state.cities).filter(c=>c.owner===p.id);
       if (s.course) p.course=s.course;
+      for (const id of s.techs) p.discoveries[id] ??= state.turn;
+      if (!p.firstSiege && Object.values(state.units).some(u=>u.owner===p.id && (u.type==='catapult'||u.type==='artillery'))) p.firstSiege=state.turn;
       if (cities.length>=2) p.secondCity??=state.turn;
       if (s.era>=p.era.length) p.era.push(state.turn);
       if (cities.some(c=>c.buildings.includes('university'))) p.university??=state.turn;
@@ -44,6 +47,8 @@ export function simulate({seed, maxTurns, count = 2, swap = false, pair = false,
       const cmd=planBotAction(view,p.persona,++counter);
       if (!cmd) continue;
       const r=applyCommand(state,p.id,cmd,now);
+      if (r.receipt.ok && cmd.type==='WAR') p.firstWar ??= last;
+      if (r.receipt.ok && cmd.type==='QUEUE' && cmd.order?.kind==='project') p.projectOrders[cmd.order.refId] ??= last;
       if (cmd.type==='MOVE' && r.receipt.ok) {
         const wasEmbarked=state.units[cmd.unit]?.embarked;
         const embarked=r.state.units[cmd.unit]?.embarked;

@@ -16,6 +16,7 @@ import {
   RESOURCES,
   TECHS,
   UNIT_TYPES,
+  unitBaseMoves,
   WONDERS,
   getBuildingDisplayName,
   getUnitDisplayName,
@@ -673,7 +674,7 @@ export function GameModals({
                                 <strong style={{ fontSize: 17 }}>{getUnitDisplayName(u.id, nation)}</strong>
                               </div>
                               <div className="ctx-sub" style={{ fontSize: 14, marginTop: 2 }}>
-                                {u.civilian ? 'Основать новый город (−1 житель)' : `Сила ${u.ranged > 0 ? `${u.melee}/${u.ranged}` : u.melee} · Ход ${u.moves}`}
+                                {u.civilian ? 'Основать новый город (−1 житель)' : `Сила ${u.ranged > 0 ? `${u.melee}/${u.ranged}` : u.melee} · Ход ${unitBaseMoves(view, u)}`}
                                 {u.resource ? ` · ${RESOURCES[u.resource]?.name}` : ''}
                               </div>
                               <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, flexWrap: 'wrap' }}>
