@@ -3,6 +3,8 @@ import {
   DISCOUNTED_IMPROVEMENT_COST,
   IMPROVEMENT_COST,
   MIN_CITY_DISTANCE,
+  orderPrice,
+  GOLD_BUY_MULTIPLIER,
   WONDERS,
   POLICY_BRANCHES,
   TECHS,
@@ -72,10 +74,11 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
   // next strategic priority, including the technologies of the final era.
   const culturePlan = view.victoryOptions.culture &&
     (!view.victoryOptions.science || persona === 'builder' || persona === 'diplomat');
+  const campaign = persona === 'conqueror' && view.victoryOptions.conquest;
   const priorities = [
-    'writing', 'craft', 'trade', 'citizenship_tech', 'education',
-    persona === 'conqueror' ? 'mechanics' : 'printing',
-    'steam', 'ballistics',
+    'writing', 'craft', 'trade', 'citizenship_tech',
+    ...(campaign ? ['mechanics', 'education', 'ballistics', 'steam']
+      : ['education', 'printing', 'steam', 'ballistics']),
     ...(culturePlan ? ['comms', 'rocketry', 'computing'] : ['rocketry', 'computing', 'comms']),
   ];
   const available = TECHS.filter(t => t.era <= view.self.era && !view.self.techs.includes(t.id));
@@ -150,6 +153,24 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
   const queuedSettlers = queued.filter(q => q.refId === 'settler').length;
   const combatCount = myUnits.filter(u => !u.civilian).length
     + queued.filter(q => q.kind === 'unit' && q.refId !== 'settler').length;
+  const siegeCount = myUnits.filter(u => u.siege).length
+    + queued.filter(q => q.refId === 'catapult' || q.refId === 'artillery').length;
+  const modern = view.self.techs.includes('ballistics');
+  const siegeGoal = campaign && view.self.techs.includes('mechanics') ? 3 : 0;
+  // Refits consume the same gold and require the same territory as a manual upgrade.
+  if (modern) {
+    for (const u of myUnits) {
+      if (tileMap.get(tileKey(u.q,u.r))?.ownerSeat !== view.mySeatId) continue;
+      const targetType = u.type === 'catapult' ? 'artillery'
+        : u.type === 'warrior' || u.type === 'swordsman' ? 'infantry' : null;
+      if (!targetType) continue;
+      const price = orderPrice(view,'unit',UNIT_TYPES[targetType].cost)
+        - orderPrice(view,'unit',UNIT_TYPES[u.type as keyof typeof UNIT_TYPES].cost);
+      if (view.self.gold >= price) {
+        return { id:cid('upgrade'), turn:view.turn, type:'UPGRADE', unit:u.id, revision:u.revision, targetType };
+      }
+    }
+  }
   const byProduction = view.cities.slice().sort((a, b) => b.netProduction - a.netProduction);
   const free = byProduction.filter(c => c.queue.length === 0);
   const finishedBranches = Object.values(view.self.policies).filter(n => n >= 3).length;
@@ -169,6 +190,40 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
       if (next) return order(next);
     }
   }
+  // Choose one front using only visible units and remembered cities.
+  const movable = myUnits.filter(u => !u.skipped && (u.moves > 0 || u.type === 'settler'));
+  const allKnownCities = view.tiles.flatMap(t => t.city ? [{
+    q:t.q, r:t.r, owner:t.city.owner, id:t.city.id, original:t.city.originalCapitalOf,
+  }] : []);
+  const atWar = (owner:string) => view.seats.some(s => s.id === owner && s.relation === 'war');
+  const fronts = allKnownCities.filter(c => atWar(c.owner));
+  const home = view.cities.find(c => c.originalCapitalOf === view.mySeatId) ?? view.cities[0];
+  const distance = (a:{q:number;r:number}, b:{q:number;r:number}) => hexDist([a.q,a.r],[b.q,b.r]);
+  const capitals = fronts.filter(c => c.original != null);
+  const aim = home && capitals.sort((a,b) => Number(b.original === view.mySeatId) - Number(a.original === view.mySeatId)
+    || distance(home,a) - distance(home,b))[0];
+  const army = myUnits.filter(u => !u.civilian);
+  const conquered = new Set(view.cities.map(c => c.originalCapitalOf).filter(id => id != null));
+  const nextFront = aim ?? fronts.find(c => !conquered.has(c.owner));
+  const siegeNeeded = siegeCount < siegeGoal;
+  const needScout = campaign && !army.some(u=>u.type==='scout') && !planned('scout') &&
+    view.turn > 20 && view.tiles.some(t => t.state === 'hidden');
+  const armyGoal = Math.max(2, view.cities.length + (campaign ? 2 : 0)) + siegeGoal;
+  const unitType = siegeNeeded ? (modern ? 'artillery' : 'catapult')
+    : needScout ? 'scout'
+    : modern ? 'infantry'
+    : campaign && view.self.techs.includes('mechanics') && (view.self.supply.horses?.available ?? 0) > 0 ? 'cavalry'
+    : view.self.techs.includes('craft') && (view.self.supply.iron?.available ?? 0) > 0 ? 'swordsman'
+    : view.self.techs.includes('masonry') ? 'archer' : 'warrior';
+  const recruit = siegeNeeded || needScout || combatCount < armyGoal;
+  if (campaign && recruit && nextFront && view.self.gold >=
+      orderPrice(view,'unit',UNIT_TYPES[unitType].cost) * GOLD_BUY_MULTIPLIER + 50) {
+    // Buy at a free city centre near the front, rather than marching from home.
+    const depot = view.cities.filter(c => !army.some(u => distance(c,u) === 0))
+      .sort((a,b) => distance(a,nextFront) - distance(b,nextFront))[0];
+    if (depot) return { id:cid('reinforce'), type:'BUY_ORDER', turn:view.turn, city:depot.id,
+      order:{kind:'unit',refId:unitType} };
+  }
   for (const city of free) {
     // Build settler early if under target
     if (
@@ -187,15 +242,7 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
         order: { kind: 'unit', refId: 'settler' },
       };
     }
-    // Build a defender if army is tiny
-    if (combatCount < Math.max(2, view.cities.length + (persona === 'conqueror' ? 2 : 0))) {
-      const unitType = view.self.techs.includes('ballistics')
-        ? 'infantry'
-        : view.self.techs.includes('craft') && (view.self.supply.iron?.available ?? 0) > 0
-          ? 'swordsman'
-          : view.self.techs.includes('masonry')
-            ? 'archer'
-            : 'warrior';
+    if (recruit) {
       return {
         id: cid('q-unit'),
         turn: view.turn,
@@ -242,25 +289,39 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
     }
   }
 
-  // 8. Consider declaring war if conqueror with advantage & met neighbor
-  if (view.turn >= 18 && persona === 'conqueror') {
-    const metPeace = view.seats.find(
-      (s) => s.id !== view.mySeatId && s.alive && s.met && s.relation === 'peace' && s.truceTurns === 0 && s.nonAggressionTurns === 0,
-    );
-    const myCombat = myUnits.filter((u) => !u.civilian).length;
-    if (metPeace && myCombat >= 3) {
-      const visibleTarget = view.units.find((u) => u.owner === metPeace.id);
-      if (visibleTarget) {
-        return { id: cid('war'), turn: view.turn, type: 'WAR', targetSeat: metPeace.id };
-      }
-    }
+  const holdingMajority = conquered.has(view.mySeatId) && conquered.size > view.seats.length / 2;
+  if (campaign && home && !aim && !holdingMajority && view.turn >= 18 && army.length >= 3) {
+    const enemies = view.seats.filter(s => s.alive && s.met && s.relation === 'peace'
+      && s.truceTurns === 0 && s.nonAggressionTurns === 0);
+    const accessible = (owner:string) => enemies.some(e => e.id === owner);
+    const target = allKnownCities.filter(c => accessible(c.owner) && c.original != null)
+      .sort((a,b) => distance(home,a) - distance(home,b))[0];
+    // Without a confirmed capital, first investigate a frontier rather than chasing a distant scout.
+    const border = !target && !nextFront && view.tiles.find(t => t.ownerSeat && accessible(t.ownerSeat)
+      && army.some(u => distance(u,t) <= 2));
+    const rival = target?.owner ?? (border ? border.ownerSeat : null);
+    if (rival) return { id:cid('war'), turn:view.turn, type:'WAR', targetSeat:rival };
   }
 
-  // 9. Act with movable units
-  const movable = myUnits.filter(u => !u.skipped && (u.moves > 0 || u.type === 'settler'));
-  const allKnownCities = view.tiles.filter((t) => t.city).map((t) => ({ q: t.q, r: t.r, owner: t.city!.owner, id: t.city!.id }));
+  // 9. Bombard first, then let a surviving melee unit occupy the city.
+  const orders = view.combatForecasts.filter(f => f.attackerKind === 'unit' && f.canAttack &&
+    f.attackerHpAfter > 0 && (f.ranged || !f.defenderHpAfter || f.attackerHpAfter >= 15));
+  const priorityOf = (f:typeof orders[number]) => {
+    const city = f.targetKind === 'city';
+    const capture = city && !f.defenderHpAfter;
+    return (capture ? 1000 : 0) + (f.targetId === aim?.id ? 200 : 0) + (f.siegeBonus ? 120 : 0)
+      + (!f.defenderHpAfter ? 90 : 0) + f.attackerDamage - f.defenderDamage;
+  };
+  const attack = orders.sort((a,b) => priorityOf(b) - priorityOf(a))[0];
+  if (attack) {
+    const unit = myUnits.find(u => u.id === attack.attackerId)!;
+    return {
+      id:cid('atk'), turn:view.turn, type:'ATTACK', unit:unit.id, revision:unit.revision,
+      targetKind:attack.targetKind, targetId:attack.targetId, targetRevision:attack.targetRevision,
+      forecastKey:attack.forecastKey,
+    };
+  }
 
-  const fronts = allKnownCities.filter(c => view.seats.some(s => s.id === c.owner && s.relation === 'war'));
   for (const unit of movable) {
     // Settler: found city if legal, else walk away from existing cities
     if (unit.type === 'settler') {
@@ -279,32 +340,24 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
       return { id: cid('skip'), turn: view.turn, type: 'SKIP', unit: unit.id, revision: unit.revision };
     }
 
-    // Combat unit: attack adjacent/ranged enemy at war if off cooldown
-    const attacks = view.combatForecasts.filter(f => f.attackerId === unit.id && f.canAttack && f.attackerHpAfter > 0);
-    // Prefer a finishing blow, then a favourable exchange. Preserve wounded melee troops.
-    const shot = attacks.filter(f => f.ranged || !f.defenderHpAfter || unit.hp >= 35)
-      .sort((a,b) => (Number(a.defenderHpAfter > 0) - Number(b.defenderHpAfter > 0)) ||
-        (b.attackerDamage - b.defenderDamage) - (a.attackerDamage - a.defenderDamage))[0];
-    if (shot) {
-      return {
-        id: cid('atk'), turn: view.turn, type: 'ATTACK', unit: unit.id, revision: unit.revision,
-        targetKind: shot.targetKind, targetId: shot.targetId, targetRevision: shot.targetRevision,
-        forecastKey: shot.forecastKey,
-      };
-    }
-
     // Heal if injured
     if (unit.hp < 50) {
       return { id: cid('heal'), turn: view.turn, type: 'FORTIFY', unit: unit.id, revision: unit.revision };
     }
 
     // Move toward enemy, ruins, or explore fog
-    const target = [...enemyUnits, ...fronts].sort((a,b) =>
-      hexDist([unit.q,unit.r],[a.q,a.r]) - hexDist([unit.q,unit.r],[b.q,b.r]))[0];
+    const nearest = [...enemyUnits, ...fronts].sort((a,b) => distance(unit,a) - distance(unit,b))[0];
+    const target = !campaign ? nearest : unit.type === 'scout' ? undefined
+      : aim ?? (nearest && !conquered.has(nearest.owner) ? nearest : nextFront);
     // Keep a standing guard. A peaceful army should not wander for 200 turns.
-    if (!target && unit.type !== 'scout' && view.turn > 12 && persona !== 'conqueror') {
+    if (!target && unit.type !== 'scout' && view.turn > 12 && !campaign) {
       if (unit.fortified) continue;
       return { id:cid('guard'), turn:view.turn, type:'FORTIFY', unit:unit.id, revision:unit.revision };
+    }
+    if (campaign) {
+      const step = march(view, tileMap, unit, target);
+      if (step) return { id:cid('march'), turn:view.turn, type:'MOVE', unit:unit.id, revision:unit.revision, to:step };
+      return { id:cid('hold'), turn:view.turn, type:'FORTIFY', unit:unit.id, revision:unit.revision };
     }
     const step = pickMoveStep(view, tileMap, unit, (nq, nr) => {
       if (target) return -hexDist([nq, nr], [target.q, target.r]);
@@ -325,6 +378,50 @@ export function planBotAction(view: PlayerView, persona: BotPersona, cmdCounter:
 
   // 10. Ready up
   return { id: cid('ready'), turn: view.turn, type: 'READY', value: true };
+}
+
+// Find a firing position or a frontier. Do not walk back and forth when the
+// next step costs more movement than remains this turn.
+function march(view:PlayerView, tiles:Map<string,TileView>, unit:UnitView, target?:{q:number;r:number}):Coord|null {
+  // A remembered target is not a spotter. Long-range guns must first see
+  // the city themselves or have a friendly unit providing sight.
+  const range = target && tiles.get(tileKey(target.q,target.r))?.state !== 'visible'
+    ? Math.min(unit.range, UNIT_TYPES[unit.type as keyof typeof UNIT_TYPES].vision) : unit.range;
+  const origin:Coord = [unit.q,unit.r];
+  const open = [{at:origin,first:origin}];
+  const seen = new Set([tileKey(...origin)]);
+  const occupied = new Set(view.units.filter(u => !u.civilian || u.owner !== unit.owner).map(u => tileKey(u.q,u.r)));
+  const allowed = new Set(view.seats.filter(s => s.relation === 'war' || s.openBordersTurns > 0).map(s => s.id));
+  allowed.add(unit.owner);
+  let best:Coord|null = null;
+  let closest = Infinity;
+  for (let i=0; i<open.length; i++) {
+    const {at, first} = open[i]!;
+    const d = target ? hexDist(at,[target.q,target.r]) : 0;
+    if (target && d <= range) {
+      if (!i) return null;
+      best = first;
+      break;
+    }
+    for (const [dq,dr] of HEX_DIRS) {
+      const next:Coord = [at[0]+dq,at[1]+dr];
+      const key = tileKey(...next);
+      if (seen.has(key)) continue;
+      const tile = tiles.get(key);
+      if (tile?.state === 'hidden') {
+        if (d < closest && i) { closest=d; best=first; }
+        continue;
+      }
+      seen.add(key);
+      if (!tile?.terrain || !TERRAINS[tile.terrain as TerrainId].passableLand || occupied.has(key)
+        || (tile.ownerSeat && !allowed.has(tile.ownerSeat)) || (tile.city && tile.city.owner !== unit.owner)) continue;
+      open.push({ at:next, first:i ? first : next });
+    }
+    if (!target && best) break;
+  }
+  if (!best) return null;
+  const step = pickMoveStep(view,tiles,unit,(q,r)=>q===best[0] && r===best[1] ? 1 : 0);
+  return step && hexDist(step,best)===0 ? step : null;
 }
 
 // Look beyond the current hex ring so a settler can walk around a bay

@@ -519,22 +519,22 @@ export function getOrderCostAndName(seat: SeatState, kind: OrderKind, refId: str
   if (kind === 'building') {
     const def = BUILDING_BY_ID[refId as BuildingId];
     if (!def) return null;
-    return { cost: state ? orderPrice(state, kind, def.cost) : def.cost, name: getBuildingDisplayName(def.id, seat.nation) };
+    return { cost: state ? orderPrice(state, kind, def.cost, def.id) : def.cost, name: getBuildingDisplayName(def.id, seat.nation) };
   }
   if (kind === 'unit') {
     const def = UNIT_TYPES[refId as UnitTypeId];
     if (!def) return null;
-    return { cost: state ? orderPrice(state, kind, def.cost) : def.cost, name: getUnitDisplayName(def.id, seat.nation) };
+    return { cost: state ? orderPrice(state, kind, def.cost, def.id) : def.cost, name: getUnitDisplayName(def.id, seat.nation) };
   }
   if (kind === 'wonder') {
     const def = WONDER_BY_ID[refId as WonderId];
     if (!def) return null;
-    return { cost: state ? orderPrice(state, kind, def.cost) : def.cost, name: def.name };
+    return { cost: state ? orderPrice(state, kind, def.cost, def.id) : def.cost, name: def.name };
   }
   if (kind === 'project') {
     const def = PROJECT_BY_ID[refId as keyof typeof PROJECT_BY_ID];
     if (!def) return null;
-    return { cost: state ? orderPrice(state, kind, def.cost) : def.cost, name: def.name };
+    return { cost: state ? orderPrice(state, kind, def.cost, def.id) : def.cost, name: def.name };
   }
   return null;
 }

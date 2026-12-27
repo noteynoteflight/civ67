@@ -343,7 +343,7 @@ export function GameModals({
               const stocks = selectedCity.productionByOrder;
               const bonus = selectedCity.queue.length ? 0 : (stocks['bonus:start'] ?? 0) + (stocks['bonus:great_architect'] ?? 0);
               const rate = selectedCity.productionRates[item.id === 'settler' ? 'settler' : kind];
-              const remaining = orderPrice(view, kind, item.cost) - (stocks[kind + ':' + item.id] ?? 0) - bonus;
+              const remaining = orderPrice(view, kind, item.cost, item.id) - (stocks[kind + ':' + item.id] ?? 0) - bonus;
               return Math.max(1, Math.ceil(remaining / Math.max(.5, rate)));
             };
             const growthTurns = selectedCity.netFood > 0
@@ -374,6 +374,7 @@ export function GameModals({
             const showUnits = cityTab === 'all' || cityTab === 'unit';
             const showWonders = cityTab === 'all' || cityTab === 'wonder';
             const showProjects = cityTab === 'all' || cityTab === 'project';
+            const branches = view.seats.find(s => s.id === view.mySeatId)?.branchesDone ?? 0;
 
             return (
               <div className="city-workshop-layout">
@@ -747,7 +748,7 @@ export function GameModals({
                       if (p.id === 'spaceport' && view.self.spaceportCityId) return false;
                       if ((onlyAvailable && p.requiresSpaceport && !view.self.spaceportCityId) || view.self.modulesDone.includes(p.id)) return false;
                       if (view.cities.some(c => c.queue.some(q => q.kind === 'project' && q.refId === p.id))) return false;
-                      return !onlyAvailable || p.techs.every(t => view.self.techs.includes(t));
+                      return !onlyAvailable || (branches >= (p.requiresBranches ?? 0) && p.techs.every(t => view.self.techs.includes(t)));
                     }).map((p) => (
                       <div key={p.id} className="city-build-card">
                         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
@@ -759,17 +760,19 @@ export function GameModals({
                               <strong style={{ fontSize: 17, color: 'var(--science-bright)' }}>{p.name}</strong>
                             </div>
                             <div className="ctx-sub" style={{ fontSize: 14, marginTop: 2 }}>{p.effectLabel}</div>
+                            {p.requiresBranches && branches < p.requiresBranches &&
+                              <span className="requirement">Завершите ветки культуры · {branches}/{p.requiresBranches}</span>}
                             {p.requiresSpaceport && !view.self.spaceportCityId && <span className="requirement">Нужен космодром</span>}
                             {p.techs.some(t => !view.self.techs.includes(t)) &&
                               <span className="requirement">Нужно изучить {p.techs.filter(t => !view.self.techs.includes(t))
                                 .map(id => TECHS.find(t => t.id === id)?.name).join(', ')}</span>}
-                            <div className="ctx-sub tabular" style={{ fontSize: 14, marginTop: 4 }}>Проект · {orderPrice(view, 'project', p.cost)} пр.</div>
+                            <div className="ctx-sub tabular" style={{ fontSize: 14, marginTop: 4 }}>Проект · {orderPrice(view, 'project', p.cost, p.id)} пр.</div>
                           </div>
                         </div>
                         <button
                           className="btn primary"
                           style={{ justifySelf: 'start' }}
-                          disabled={selectedCity.queue.length >= 5 || (p.requiresSpaceport && !view.self.spaceportCityId) || !p.techs.every((t) => view.self.techs.includes(t))}
+                          disabled={selectedCity.queue.length >= 5 || branches < (p.requiresBranches ?? 0) || (p.requiresSpaceport && !view.self.spaceportCityId) || !p.techs.every((t) => view.self.techs.includes(t))}
                           onClick={() => {
                             sfx.click();
                             onSend({ type: 'QUEUE', city: selectedCity.id, action: 'add', order: { kind: 'project', refId: p.id } });

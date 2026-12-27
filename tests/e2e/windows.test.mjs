@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { buildServer } from '../../apps/server/dist/index.js';
 
 test('Chrome: configure a world, visit the lobby and manage a city and research', async () => {
-  const {app} = await buildServer({host:'127.0.0.1',port:0,dbPath:':memory:'});
+  const {app,rooms} = await buildServer({host:'127.0.0.1',port:0,dbPath:':memory:'});
   const url = await app.listen({host:'127.0.0.1',port:0});
   let browser;
   try {
@@ -46,7 +46,10 @@ test('Chrome: configure a world, visit the lobby and manage a city and research'
     await page.close();
 
     const game = await open(1366);
+    const created=game.waitForResponse(r=>r.url().endsWith('/api/rooms') && r.request().method()==='POST');
     await game.getByRole('button',{name:'Начать с ботами'}).click();
+    const {roomId,seatId}=await (await created).json();
+    const room=rooms.rooms.get(roomId);
     await game.locator('.hud-layer').waitFor();
     const dialog = game.getByRole('dialog');
     const windowShot = async id => {
@@ -76,6 +79,23 @@ test('Chrome: configure a world, visit the lobby and manage a city and research'
     assert.ok(await dialog.locator('.requirement').count() > 0);
     assert.equal(await dialog.locator('.city-build-card .primary:enabled').count(),0);
     await shot(game,'requirements');
+    const fair=dialog.locator('.city-build-card').filter({hasText:'Всемирная выставка'});
+    assert.match(await fair.innerText(),/363 пр\./);
+    await fair.scrollIntoViewIfNeeded();
+    await shot(game,'fair');
+    const original=room.state.seats[seatId];
+    const beforeTechs=original.techs.slice();
+    const beforePolicies={...original.policies};
+    original.techs.push('comms');
+    rooms.broadcastPatch(room);
+    await fair.getByText(/Завершите ветки/).waitFor();
+    await fair.getByText(/Нужно изучить/).waitFor({state:'hidden'});
+    assert.ok(await fair.locator('button').isDisabled());
+    Object.assign(room.state.seats[seatId].policies,{art:3,exchange:3});
+    rooms.broadcastPatch(room);
+    await fair.locator('button:enabled').waitFor();
+    Object.assign(room.state.seats[seatId],{techs:beforeTechs,policies:beforePolicies});
+    rooms.broadcastPatch(room);
     await game.keyboard.press('Escape');
     const windows = [
       ['.hud-stat.culture','policy'],

@@ -12,6 +12,79 @@ const issue = (s,cmd) => applyCommand(s,'s0',{id:'c'+s.seats.s0.localSeq,turn:s.
 const own = s => projectView(s,'s0',11000);
 const capital = s => Object.values(s.cities).find(c=>c.owner==='s0');
 
+test('conqueror prepares siege equipment and can declare war on a visible undefended capital',()=>{
+  const view=own(match());
+  Object.assign(view.self,{course:'expansion',techs:['writing','craft','trade','citizenship_tech','mechanics'],
+    currentTech:'education',era:2,gold:0});
+  view.turn=55;
+  const army=view.units.filter(u=>u.owner==='s0');
+  while(army.length<4) army.push({...army[0],id:'ally'+army.length});
+  view.units=army;
+  view.cities[0].population=1;
+  const order=planBotAction(view,'conqueror',1);
+  assert.equal(order.order?.refId,'catapult');
+  view.cities[0].queue=[{kind:'unit',refId:'catapult'}];
+  const rival=view.seats.find(s=>s.id==='s1');
+  Object.assign(rival,{met:true,relation:'peace',truceTurns:0,nonAggressionTurns:0});
+  const tile=view.tiles.find(t=>t.state==='visible' && !t.city && !t.ownerSeat && t.terrain && content.TERRAINS[t.terrain].settleable);
+  tile.city={owner:'s1',id:'capital',originalCapitalOf:'s1'};
+  const war=planBotAction(view,'conqueror',2);
+  assert.equal(war.type,'WAR');
+  assert.equal(war.targetSeat,'s1');
+  rival.nonAggressionTurns=1;
+  assert.notEqual(planBotAction(view,'conqueror',3).type,'WAR');
+});
+
+test('a conqueror holds a winning majority and artillery closes to spotting distance in fog',()=>{
+  const v=own(match());
+  v.turn=82;
+  Object.assign(v.self,{course:'expansion',techs:['writing','craft','trade','citizenship_tech','mechanics','education','ballistics'],
+    currentTech:'steam',era:3,gold:0});
+  const rival=v.seats.find(s=>s.id==='s1');
+  Object.assign(rival,{met:true,relation:'peace'});
+  v.seats.push({...rival,id:'s2'},{...rival,id:'s3'});
+  const city=v.cities[0];
+  v.cities=['s0','s2','s3'].map((id,i)=>({...city,id,originalCapitalOf:id,q:-8-i,r:0,queue:[{kind:'building',refId:'library'}]}));
+  const gun={...v.units[0],type:'artillery',siege:true,range:3,moves:2,maxMoves:2,q:0,r:0};
+  v.units=[gun,{...gun,id:'reserve',moves:0,q:-1},{...gun,id:'reserve2',moves:0,q:-2}];
+  v.tiles=[0,1,2,3].map(q=>({q,r:0,terrain:'plains',state:q===3?'explored':'visible'}));
+  v.tiles[3].city={id:'target',owner:'s1',originalCapitalOf:'s1'};
+  assert.notEqual(planBotAction(v,'conqueror',1).type,'WAR');
+  v.cities.pop();
+  rival.relation='war';
+  const advance=planBotAction(v,'conqueror',2);
+  assert.equal(advance.type,'MOVE');
+  assert.deepEqual(advance.to,[1,0]);
+  v.tiles[3].state='visible';
+  const foot={...gun,type:'infantry',siege:false,range:1,id:'foot',q:2};
+  v.units.unshift(foot);
+  const hit={attackerKind:'unit',targetKind:'city',targetId:'target',canAttack:true,attackerHpAfter:80,
+    defenderHpAfter:40,attackerDamage:30,defenderDamage:20,attackerId:foot.id};
+  v.combatForecasts=[hit,{...hit,attackerId:gun.id,siegeBonus:true,ranged:true,defenderDamage:0}];
+  assert.equal(planBotAction(v,'conqueror',3).unit,gun.id);
+  hit.defenderHpAfter=0;
+  assert.equal(planBotAction(v,'conqueror',4).unit,foot.id);
+});
+
+test('world fair uses the new production budget only in fresh matches, other projects stay unchanged',()=>{
+  for (const turns of [120,160,200]) {
+    const state=match(turns);
+    const seat=state.seats.s0;
+    seat.techs.push('comms');
+    Object.assign(seat.policies,{art:3,exchange:3});
+    const cmd={type:'QUEUE',city:capital(state).id,action:'add',order:{kind:'project',refId:'world_fair'}};
+    const current=issue(state,cmd);
+    assert.ok(current.receipt.ok);
+    assert.equal(own(current.state).cities[0].queue[0].cost,Math.round(250*1.45*turns/120));
+    const prev=structuredClone(state);
+    prev.rulesVersion=3;
+    const legacy=issue(prev,cmd);
+    assert.ok(legacy.receipt.ok);
+    assert.equal(own(legacy.state).cities[0].queue[0].cost,Math.round(195*1.45*turns/120));
+    assert.equal(content.orderPrice(state,'project',135),content.orderPrice(prev,'project',135));
+  }
+});
+
 test('120 is still standard, 160 fits between it and 200 across the economy',()=>{
   assert.equal(content.MAX_TURNS,120);
   assert.deepEqual(content.TURN_PRESETS,[60,90,120,160,200]);

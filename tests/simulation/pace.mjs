@@ -13,7 +13,7 @@ export function simulate({seed, maxTurns, count = 2, swap = false, pair = false,
   let state = createMatch({ id:'benchmark', seats, startTimeMs:now, maxTurns, firstHalfSec:45, secondHalfSec:90, modifiers },seed);
   const players = seats.map(({id,nation},i) => ({
     id,nation,persona:pair ? ['researcher','diplomat'][(i + Number(swap))%2] : getBotPersona(seed,id),
-    era:[1], samples:[], course:null, project:null, university:null, secondCity:null,
+    cityAttacks:0, captures:0, capitalsTaken:[], era:[1], samples:[], course:null, project:null, university:null, secondCity:null,
   }));
   const rejected = {}, actions = {};
   let counter=0, deadlines=0, last=0, t0=performance.now();
@@ -45,6 +45,14 @@ export function simulate({seed, maxTurns, count = 2, swap = false, pair = false,
       if (!cmd) continue;
       const r=applyCommand(state,p.id,cmd,now);
       state=r.state;
+      if (cmd.type==='ATTACK' && cmd.targetKind==='city' && r.receipt.ok) {
+        p.cityAttacks++;
+        if (r.receipt.combat?.captured) {
+          p.captures++;
+          const original = state.cities[cmd.targetId].originalCapitalOf;
+          if (original) p.capitalsTaken.push({turn:last,original});
+        }
+      }
       actions[cmd.type]=(actions[cmd.type]??0)+1;
       if(!r.receipt.ok) {
         const k=cmd.type+' '+r.receipt.error+' '+(r.receipt.message??'');

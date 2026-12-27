@@ -87,7 +87,7 @@ export class RoomManager {
   private restoreFromDb(): void {
     const saved = this.db.loadActiveRooms();
     for (const row of saved) {
-      if (row.rulesVersion !== RULES_VERSION && row.rulesVersion !== 2) continue;
+      if (![2, 3, RULES_VERSION].includes(row.rulesVersion)) continue;
       try {
         const lobby = JSON.parse(row.lobbyJson) as RoomLobbyInfo;
         const state = row.stateJson ? (JSON.parse(row.stateJson) as MatchState) : null;

@@ -3,6 +3,35 @@ import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { buildServer } from '../../apps/server/dist/index.js';
 
+import { RoomManager } from '../../apps/server/dist/rooms/roomManager.js';
+import { projectView } from '../../packages/rules/dist/index.js';
+
+test('v3 rooms survive a manager restart with their original fair production cost',async()=>{
+  const {app,db,rooms}=await buildServer({host:'127.0.0.1',port:0,dbPath:':memory:'});
+  let restored;
+  try {
+    const {roomId,seatId}=rooms.createRoom({quickStart:true,botCount:1,seed:'legacy-fair'});
+    const room=rooms.rooms.get(roomId);
+    const state=room.state;
+    assert.equal(state.rulesVersion,4);
+    state.rulesVersion=3;
+    const city=Object.values(state.cities).find(c=>c.owner===seatId);
+    state.seats[seatId].techs.push('comms');
+    Object.assign(state.seats[seatId].policies,{art:3,exchange:3});
+    rooms.applyCommandInternal(room,seatId,{type:'QUEUE',id:'legacy',turn:1,city:city.id,action:'add',
+      order:{kind:'project',refId:'world_fair'}},Date.now());
+    rooms.close();
+    restored=new RoomManager(db);
+    const saved=restored.rooms.get(roomId).state;
+    assert.equal(saved.rulesVersion,3);
+    assert.equal(saved.phase,'paused');
+    assert.equal(projectView(saved,seatId).cities[0].queue[0].cost,283);
+  } finally {
+    restored?.close();
+    await app.close();
+  }
+});
+
 function waitForMsg(ws, predicate, timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {

@@ -1,4 +1,4 @@
-export const RULES_VERSION = 3 as const;
+export const RULES_VERSION = 4 as const;
 export const MAX_TURNS = 120 as const;
 export const TURN_PRESETS = [60, 90, MAX_TURNS, 160, 200] as const;
 export type Pace = { rulesVersion: number; maxTurns: number };
@@ -22,7 +22,8 @@ export function researchPrice(game: Pace, era: number, base: number, cities: num
   return pacedCost(game, base * eraMultiplier * lateGrowth * (1 + 0.12 * Math.max(0, cities - 4)));
 }
 
-export function orderPrice(game: Pace, kind: 'unit' | 'building' | 'project' | 'wonder', base: number): number {
+export function orderPrice(game: Pace, kind: 'unit' | 'building' | 'project' | 'wonder', base: number, refId?: string): number {
+  if (game.rulesVersion < 4 && kind === 'project' && refId === 'world_fair') base = 195;
   if (game.rulesVersion < 3) return base;
   // More tactical opportunities on long maps, even as infrastructure slows down.
   if (kind === 'unit') return Math.round(base * (1 + (turnScale(game) - 1) * 0.75));
@@ -819,7 +820,7 @@ export const PROJECTS: readonly ProjectDef[] = [
   { id: 'module_engine', name: 'Двигатель корабля', cost: 90, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 1/3 для научной победы' },
   { id: 'module_habitat', name: 'Жилой модуль', cost: 90, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 2/3 для научной победы' },
   { id: 'module_nav', name: 'Навигация корабля', cost: 90, techs: ['computing'], requiresSpaceport: true, effectLabel: 'Модуль 3/3 для научной победы' },
-  { id: 'world_fair', name: 'Всемирная выставка', cost: 195, techs: ['comms'], requiresBranches: 2, effectLabel: 'Культурная победа' },
+  { id: 'world_fair', name: 'Всемирная выставка', cost: 250, techs: ['comms'], requiresBranches: 2, effectLabel: 'Культурная победа' },
 ];
 
 export const PROJECT_BY_ID: Record<ProjectId, ProjectDef> = Object.fromEntries(
